@@ -55,7 +55,11 @@ Kakuyomu style, rendered with `text-emphasis`:
 
 ```markdown
 《《重要》》
+試験《《段階》》
 ```
+
+In the second example, only `段階` gets emphasis dots. If Kakuyomu emphasis is
+disabled, the double brackets remain visible and count as part of the text.
 
 ### Commands
 
@@ -187,7 +191,10 @@ Live Preview / Source modeでは、Obsidian標準の折り返し字下げによ�
 
 ```markdown
 《《重要》》
+試験《《段階》》
 ```
+
+2行目では「段階」だけに傍点が付きます。「カクヨム形式の傍点」をオフにすると、`試験《《段階》》` は括弧も含めてそのまま表示され、文字数にも括弧が含まれます。
 
 ルビと傍点は同時には適用しません。
 
@@ -331,6 +338,12 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 
 
 ## 変更履歴
+
+### [0.1.11] - 2026-12-26
+
+- 漢字の直後にあるカクヨム形式の傍点をルビと誤認し、ライブプレビューとリーディングビューで表示が崩れる不具合を修正（[#1](https://github.com/nonkuri/japanese-novel-tool/issues/1)）
+- `試験《《段階》》` の記法を除去したときに「段階」が消える不具合と、文字数の誤集計を修正
+- 「カクヨム形式の傍点」がオフの場合は、二重山括弧を含む原文を維持
 
 ### [0.1.10] - 2026-09-20
 

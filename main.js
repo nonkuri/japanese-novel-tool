@@ -33,9 +33,9 @@ var import_obsidian2 = require("obsidian");
 
 // src/parser.ts
 var ANNOTATION_START = "\u300A";
-var NOVEL_RUBY_REGEXP = /(?:(?:[|｜]?(?<body1>[一-龠々仝〆〇ヶ]+?))|(?:[|｜](?<body2>[^|｜]+?)))《(?<ruby>.+?)》/gm;
-var KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>.+?)》》/gm;
-var NOVEL_RUBY_STICKY_REGEXP = /(?:(?:[|｜]?(?<body1>[一-龠々仝〆〇ヶ]+?))|(?:[|｜](?<body2>[^|｜]+?)))《(?<ruby>.+?)》/y;
+var NOVEL_RUBY_REGEXP = /(?:[|｜]?(?<body1>[一-龠々仝〆〇ヶ]+)|[|｜](?<body2>[^|｜《》]+))《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
+var NOVEL_RUBY_STICKY_REGEXP = new RegExp(NOVEL_RUBY_REGEXP.source, "y");
+var KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>.*?)》》/gm;
 var RUBY_CANDIDATE_CHAR_REGEXP = /[|｜一-龠々仝〆〇ヶ]/;
 function parseNovelMarkup(input, enableKakuyomuEmphasis) {
   var _a, _b, _c;

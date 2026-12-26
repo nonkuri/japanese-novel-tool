@@ -5,9 +5,12 @@ export type NovelToken =
 
 const ANNOTATION_START = "《";
 
-export const NOVEL_RUBY_REGEXP = /(?:(?:[|｜]?(?<body1>[一-龠々仝〆〇ヶ]+?))|(?:[|｜](?<body2>[^|｜]+?)))《(?<ruby>.+?)》/gm;
-export const KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>.+?)》》/gm;
-const NOVEL_RUBY_STICKY_REGEXP = /(?:(?:[|｜]?(?<body1>[一-龠々仝〆〇ヶ]+?))|(?:[|｜](?<body2>[^|｜]+?)))《(?<ruby>.+?)》/y;
+// 「《《」の片方が親文字や読みに含まれると傍点がルビに化ける。
+// パイプ指定の親文字は従来どおり複数行を許し、読みは行内に限る。
+export const NOVEL_RUBY_REGEXP = /(?:[|｜]?(?<body1>[一-龠々仝〆〇ヶ]+)|[|｜](?<body2>[^|｜《》]+))《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
+const NOVEL_RUBY_STICKY_REGEXP = new RegExp(NOVEL_RUBY_REGEXP.source, "y");
+// 挿入直後の「《《》》」もそこで区切り、次の傍点を巻き込まない。
+export const KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>.*?)》》/gm;
 const RUBY_CANDIDATE_CHAR_REGEXP = /[|｜一-龠々仝〆〇ヶ]/;
 
 export function parseNovelMarkup(input: string, enableKakuyomuEmphasis: boolean): NovelToken[] {
