@@ -42,6 +42,8 @@ in Live Preview and Source mode.
 
 The `漢字《かんじ》` form can be used when the base text consists only of kanji. When
 the base text contains kana or symbols, mark its range explicitly with `｜` or `|`.
+The half-width pipe `|` only applies within the same line, so a table's closing
+pipe cannot become part of a ruby annotation on the next line.
 
 ### Emphasis dots
 
@@ -60,6 +62,12 @@ Kakuyomu style, rendered with `text-emphasis`:
 
 In the second example, only `段階` gets emphasis dots. If Kakuyomu emphasis is
 disabled, the double brackets remain visible and count as part of the text.
+
+Each pair of Kakuyomu marks must be on one line. For a multi-line selection,
+`Insert emphasis marks` wraps each nonempty line separately. An unfinished pair
+stays visible. Inside a complete pair, ruby markup is displayed as literal text.
+An empty pair `《《》》` is visible while editing the line and counts as zero characters
+when markup is excluded.
 
 ### Commands
 
@@ -179,6 +187,8 @@ Live Preview / Source modeでは、Obsidian標準の折り返し字下げによ�
 
 `漢字《かんじ》` 形式は、ルビ対象が漢字のみで構成される場合に使えます。ひらがなや記号を含む語句にルビを振る場合は、`｜` または `|` で対象範囲を明示してください。
 
+表の行末にある `|` が次の行のルビに含まれないよう、半角の `|` は同じ行の中だけで有効です。
+
 ### 傍点
 
 青空文庫・小説家になろう系の傍点（実体はルビ）:
@@ -196,7 +206,11 @@ Live Preview / Source modeでは、Obsidian標準の折り返し字下げによ�
 
 2行目では「段階」だけに傍点が付きます。「カクヨム形式の傍点」をオフにすると、`試験《《段階》》` は括弧も含めてそのまま表示され、文字数にも括弧が含まれます。
 
-ルビと傍点は同時には適用しません。
+カクヨム形式の傍点は1行ごとに指定します。複数行を選択して `Insert emphasis marks` を実行すると、空行を除いて各行が個別に囲まれます。
+
+- 閉じ忘れた `《《` はそのまま表示し、後続の正しい傍点は通常どおり表示します。
+- ルビと傍点は同時には適用しません。`《《漢字《かんじ》》》` では、`漢字《かんじ》` 全体に傍点が付き、内側のルビ記法は文字として残ります。
+- 空の `《《》》` は行の編集中だけ表示します。既定の文字数カウントでは0文字として扱います。
 
 ## コマンド
 
@@ -338,6 +352,14 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 
 
 ## 変更履歴
+
+### [0.1.12] - 2026-12-26
+
+- 閉じ忘れた `《《` が後続の傍点や次の行を巻き込む不具合を修正
+- ライブプレビューとリーディングビューで傍点の範囲を統一し、内側のルビ記法は文字として表示するように変更
+- 空の `《《》》` は行の編集中だけ表示し、既定の文字数カウントでは0文字として扱うように統一
+- 表の行末の半角パイプが次の行のルビに取り込まれ、記法の除去時に消える不具合を修正
+- カクヨム形式の傍点を1行単位に変更。複数行への挿入時は空行を除いて各行を個別に囲み、既存の改行をまたぐ記法は括弧を残して表示
 
 ### [0.1.11] - 2026-12-26
 

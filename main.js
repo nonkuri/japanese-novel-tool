@@ -32,58 +32,44 @@ var import_state = require("@codemirror/state");
 var import_obsidian2 = require("obsidian");
 
 // src/parser.ts
-var ANNOTATION_START = "\u300A";
-var NOVEL_RUBY_REGEXP = /(?:[|｜]?(?<body1>[一-龠々仝〆〇ヶ]+)|[|｜](?<body2>[^|｜《》]+))《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
-var NOVEL_RUBY_STICKY_REGEXP = new RegExp(NOVEL_RUBY_REGEXP.source, "y");
-var KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>.*?)》》/gm;
-var RUBY_CANDIDATE_CHAR_REGEXP = /[|｜一-龠々仝〆〇ヶ]/;
+var NOVEL_RUBY_REGEXP = /(?<base>[一-龠々仝〆〇ヶ]+|\|[^|｜《》\r\n\u2028\u2029]+|｜[^|｜《》]+)《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
+var KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>(?:[^《》\r\n\u2028\u2029]|《[^《》\r\n\u2028\u2029]*》)*)》》/gm;
+var NOVEL_MARKUP_REGEXP = new RegExp(KAKUYOMU_EMPHASIS_REGEXP.source + "|" + NOVEL_RUBY_REGEXP.source, "gm");
+function* scanNovelMarkup(input, enableKakuyomuEmphasis) {
+  if (!input.includes("\u300A")) return;
+  const pattern = new RegExp(enableKakuyomuEmphasis ? NOVEL_MARKUP_REGEXP : NOVEL_RUBY_REGEXP);
+  let match;
+  while ((match = pattern.exec(input)) !== null) {
+    const { body, base, ruby } = match.groups;
+    const from = match.index;
+    const to = pattern.lastIndex;
+    if (body !== void 0) {
+      yield { type: "emphasis", from, to, text: body };
+    } else {
+      const prefixLength = base.startsWith("|") || base.startsWith("\uFF5C") ? 1 : 0;
+      yield { type: "ruby", from, to, base: base.slice(prefixLength), ruby, prefixLength };
+    }
+  }
+}
 function parseNovelMarkup(input, enableKakuyomuEmphasis) {
-  var _a, _b, _c;
   const tokens = [];
   let plainStart = 0;
-  let index = 0;
-  const flushPlainText = (end) => {
-    if (end <= plainStart) return;
-    const text = input.slice(plainStart, end);
-    const last = tokens[tokens.length - 1];
-    if ((last == null ? void 0 : last.type) === "text") {
-      last.text += text;
-      return;
+  for (const match of scanNovelMarkup(input, enableKakuyomuEmphasis)) {
+    if (match.from > plainStart) {
+      tokens.push({ type: "text", text: input.slice(plainStart, match.from) });
     }
-    tokens.push({ type: "text", text });
-  };
-  while (index < input.length) {
-    const char = input.charAt(index);
-    if (enableKakuyomuEmphasis && char === ANNOTATION_START && input.startsWith("\u300A\u300A", index)) {
-      const end = input.indexOf("\u300B\u300B", index + 2);
-      if (end !== -1) {
-        flushPlainText(index);
-        tokens.push({ type: "emphasis", text: input.slice(index + 2, end) });
-        index = end + 2;
-        plainStart = index;
-        continue;
-      }
+    if (match.type === "emphasis") {
+      tokens.push({ type: "emphasis", text: match.text });
+    } else if (isEmphasisAnnotation(match.ruby)) {
+      tokens.push({ type: "emphasis", text: match.base });
+    } else {
+      tokens.push({ type: "ruby", base: match.base, ruby: match.ruby });
     }
-    if (RUBY_CANDIDATE_CHAR_REGEXP.test(char)) {
-      NOVEL_RUBY_STICKY_REGEXP.lastIndex = index;
-      const rubyMatch = NOVEL_RUBY_STICKY_REGEXP.exec(input);
-      if (rubyMatch) {
-        const base = ((_a = rubyMatch.groups) == null ? void 0 : _a.body1) || ((_b = rubyMatch.groups) == null ? void 0 : _b.body2) || "";
-        const ruby = ((_c = rubyMatch.groups) == null ? void 0 : _c.ruby) || "";
-        flushPlainText(index);
-        if (isEmphasisAnnotation(ruby)) {
-          tokens.push({ type: "emphasis", text: base });
-        } else {
-          tokens.push({ type: "ruby", base, ruby });
-        }
-        index += rubyMatch[0].length;
-        plainStart = index;
-        continue;
-      }
-    }
-    index += 1;
+    plainStart = match.to;
   }
-  flushPlainText(input.length);
+  if (plainStart < input.length) {
+    tokens.push({ type: "text", text: input.slice(plainStart) });
+  }
   return tokens;
 }
 function stripNovelMarkup(input, enableKakuyomuEmphasis) {
@@ -771,7 +757,6 @@ var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
     });
   }
   buildRubyDecorations(view) {
-    var _a, _b, _c, _d;
     if (!this.settings.enableRubyRendering) {
       return import_view.Decoration.none;
     }
@@ -790,84 +775,40 @@ var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
           pos = line.to + 1;
           continue;
         }
-        const pending = [];
-        if (/《[^》]+》/.test(line.text)) {
-          NOVEL_RUBY_REGEXP.lastIndex = 0;
-          let match;
-          while ((match = NOVEL_RUBY_REGEXP.exec(line.text)) !== null) {
-            const body = ((_a = match.groups) == null ? void 0 : _a.body1) || ((_b = match.groups) == null ? void 0 : _b.body2);
-            const rubyText = (_c = match.groups) == null ? void 0 : _c.ruby;
-            if (!body || !rubyText) continue;
-            const matchStart = line.from + match.index;
-            const matchEnd = matchStart + match[0].length;
-            if (selections.some((range) => range.to >= matchStart && range.from <= matchEnd)) {
+        for (const match of scanNovelMarkup(line.text, this.settings.enableKakuyomuEmphasis)) {
+          const from = line.from + match.from;
+          const to = line.from + match.to;
+          if (this.isExcludedSyntax(view, from + 1)) continue;
+          if (match.type === "emphasis") {
+            if (!match.text) {
+              builder.add(from, to, import_view.Decoration.replace({}));
               continue;
             }
-            if (this.isExcludedSyntax(view, matchStart + 1)) {
-              continue;
-            }
-            const fullMatchText = match[0];
-            const bodyIndex = fullMatchText.indexOf(body);
-            const prefixLength = bodyIndex;
-            const isTablePipe = prefixLength === 1 && fullMatchText[0] === "|" && body.startsWith(" ");
-            if (prefixLength > 0 && !isTablePipe) {
-              pending.push({ from: matchStart, to: matchStart + prefixLength, decoration: import_view.Decoration.replace({}) });
-            }
-            let rubyContentStart = matchStart + prefixLength;
-            if (isTablePipe) {
-              rubyContentStart += 1;
-              const kanjiMatch = body.match(/[一-龠々仝〆〇ヶ]+$/);
-              if (kanjiMatch && body.length - 1 > kanjiMatch[0].length) {
-                rubyContentStart = matchStart + prefixLength + (body.length - kanjiMatch[0].length);
-              }
-            }
-            pending.push({
-              from: rubyContentStart,
-              to: matchEnd,
-              decoration: import_view.Decoration.mark({ tagName: "ruby", class: "jnt-ruby" })
-            });
-            const bodyEndRel = bodyIndex + body.length;
-            const startDelimStart = matchStart + bodyEndRel;
-            const startDelimEnd = startDelimStart + "\u300A".length;
-            pending.push({ from: startDelimStart, to: startDelimEnd, decoration: import_view.Decoration.replace({}) });
-            const rubyStart = startDelimEnd;
-            const rubyEnd = rubyStart + rubyText.length;
-            if (rubyEnd > rubyStart) {
-              pending.push({ from: rubyStart, to: rubyEnd, decoration: import_view.Decoration.mark({ tagName: "rt" }) });
-            }
-            const endDelimStart = rubyEnd;
-            const endDelimEnd = matchEnd;
-            if (endDelimEnd > endDelimStart) {
-              pending.push({ from: endDelimStart, to: endDelimEnd, decoration: import_view.Decoration.replace({}) });
-            }
+            const bodyStart = from + "\u300A\u300A".length;
+            const bodyEnd = bodyStart + match.text.length;
+            builder.add(from, bodyStart, import_view.Decoration.replace({}));
+            builder.add(bodyStart, bodyEnd, import_view.Decoration.mark({ class: "jnt-emphasis" }));
+            builder.add(bodyEnd, to, import_view.Decoration.replace({}));
+            continue;
           }
-        }
-        if (this.settings.enableKakuyomuEmphasis) {
-          KAKUYOMU_EMPHASIS_REGEXP.lastIndex = 0;
-          let emphasisMatch;
-          while ((emphasisMatch = KAKUYOMU_EMPHASIS_REGEXP.exec(line.text)) !== null) {
-            const body = (_d = emphasisMatch.groups) == null ? void 0 : _d.body;
-            if (!body) continue;
-            const matchStart = line.from + emphasisMatch.index;
-            const matchEnd = matchStart + emphasisMatch[0].length;
-            if (selections.some((range) => range.to >= matchStart && range.from <= matchEnd)) {
-              continue;
-            }
-            if (this.isExcludedSyntax(view, matchStart + 1)) {
-              continue;
-            }
-            const bodyStart = matchStart + "\u300A\u300A".length;
-            const bodyEnd = bodyStart + body.length;
-            pending.push({ from: matchStart, to: bodyStart, decoration: import_view.Decoration.replace({}) });
-            pending.push({
-              from: bodyStart,
-              to: bodyEnd,
-              decoration: import_view.Decoration.mark({ class: "jnt-emphasis" })
-            });
-            pending.push({ from: bodyEnd, to: matchEnd, decoration: import_view.Decoration.replace({}) });
+          const { base, prefixLength, ruby } = match;
+          const isTablePipe = line.text[match.from] === "|" && base.startsWith(" ");
+          let baseStart = from + prefixLength;
+          const baseEnd = baseStart + base.length;
+          if (isTablePipe) {
+            const kanji = base.match(/[一-龠々仝〆〇ヶ]+$/);
+            baseStart = kanji ? baseEnd - kanji[0].length : baseStart + 1;
+            if (baseStart >= baseEnd) continue;
+          } else if (prefixLength > 0) {
+            builder.add(from, baseStart, import_view.Decoration.replace({}));
           }
+          const rubyStart = baseEnd + "\u300A".length;
+          const rubyEnd = rubyStart + ruby.length;
+          builder.add(baseStart, to, import_view.Decoration.mark({ tagName: "ruby", class: "jnt-ruby" }));
+          builder.add(baseEnd, rubyStart, import_view.Decoration.replace({}));
+          builder.add(rubyStart, rubyEnd, import_view.Decoration.mark({ tagName: "rt" }));
+          builder.add(rubyEnd, to, import_view.Decoration.replace({}));
         }
-        pending.sort((a, b) => a.from - b.from || a.to - b.to).forEach((item) => builder.add(item.from, item.to, item.decoration));
         pos = line.to + 1;
       }
     }
@@ -914,10 +855,8 @@ var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
           let excludedRanges = null;
           if (this.settings.enableRubyRendering && line.text.includes("\u300A")) {
             excludedRanges = [];
-            NOVEL_RUBY_REGEXP.lastIndex = 0;
-            let rubyMatch;
-            while ((rubyMatch = NOVEL_RUBY_REGEXP.exec(line.text)) !== null) {
-              excludedRanges.push({ from: rubyMatch.index, to: rubyMatch.index + rubyMatch[0].length });
+            for (const match2 of scanNovelMarkup(line.text, this.settings.enableKakuyomuEmphasis)) {
+              if (match2.type === "ruby") excludedRanges.push({ from: match2.from, to: match2.to });
             }
           }
           WHITESPACE_MARK_REGEXP.lastIndex = 0;
@@ -1133,6 +1072,7 @@ function renderNovelMarkup(root, enableKakuyomuEmphasis) {
         fragment.appendChild(ruby);
         continue;
       }
+      if (!token.text) continue;
       const span = createSpan();
       span.addClass("jnt-emphasis");
       span.appendText(token.text);
@@ -1220,7 +1160,8 @@ function insertEmphasis(editor, format, emphasisMark) {
     editor.replaceSelection(selection.length > 0 ? `\uFF5C${selection}\u300A${mark.repeat(markCount)}\u300B` : `\uFF5C\u300A${mark}\u300B`);
     return;
   }
-  editor.replaceSelection(selection.length > 0 ? `\u300A\u300A${selection}\u300B\u300B` : "\u300A\u300A\u300B\u300B");
+  const marked = selection.replace(/[^\r\n\u2028\u2029]+/g, "\u300A\u300A$&\u300B\u300B");
+  editor.replaceSelection(selection.length > 0 ? marked : "\u300A\u300A\u300B\u300B");
   if (selection.length === 0) {
     const cursor = editor.getCursor();
     editor.setCursor({ line: cursor.line, ch: Math.max(0, cursor.ch - 2) });

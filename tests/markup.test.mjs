@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
+import { EditorState } from "@codemirror/state";
+import { Plugin } from "./plugin.mjs";
 
 const { outputFiles } = await build({
   stdin: {
@@ -16,6 +18,25 @@ const {
   parseNovelMarkup, removeNovelMarkup, countNovelCharacters
 } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
 
+// 先頭に空行を置き、編集中の行を装飾しないエディタの挙動を再現する。
+function livePreview(source, enableKakuyomuEmphasis = true) {
+  const plugin = new Plugin();
+  plugin.settings = { enableRubyRendering: true, enableKakuyomuEmphasis };
+  const state = EditorState.create({ doc: "\n" + source });
+  const view = { state, visibleRanges: [{ from: 0, to: state.doc.length }] };
+  const { decorations } = plugin.createRubyExtension().create(view);
+  const marks = [];
+  for (const cursor = decorations.iter(); cursor.value; cursor.next()) {
+    const { tagName, class: cls } = cursor.value.spec;
+    marks.push([tagName ?? cls ?? "hide", state.sliceDoc(cursor.from, cursor.to)]);
+  }
+  return marks;
+}
+
+function emphasisMarks(text) {
+  return [["hide", "《《"], ["jnt-emphasis", text], ["hide", "》》"]];
+}
+
 test("漢字の直後でもカクヨム傍点の本文だけを強調する", () => {
   for (const prefix of ["試験", "テスト", "人々", "｜試験", "| 試験"]) {
     const source = prefix + "《《段階》》";
@@ -24,7 +45,7 @@ test("漢字の直後でもカクヨム傍点の本文だけを強調する", ()
       { type: "emphasis", text: "段階" }
     ]);
     assert.equal(removeNovelMarkup(source, true), prefix + "段階");
-    // ライブプレビューではルビと傍点を別々に検索する。
+    assert.deepEqual(livePreview(source), emphasisMarks("段階"));
     assert.equal(source.match(NOVEL_RUBY_REGEXP), null);
     assert.deepEqual(source.match(KAKUYOMU_EMPHASIS_REGEXP), ["《《段階》》"]);
   }
@@ -34,6 +55,7 @@ test("漢字の直後でもカクヨム傍点の本文だけを強調する", ()
 test("カクヨム傍点がオフなら二重山括弧を原文のまま残す", () => {
   for (const source of ["試験《《段階》》", "｜試験《《段階》》", "試験《《》》"]) {
     assert.deepEqual(parseNovelMarkup(source, false), [{ type: "text", text: source }]);
+    assert.deepEqual(livePreview(source, false), []);
     assert.equal(removeNovelMarkup(source, false), source);
     assert.equal(countNovelCharacters(source, { excludeRuby: true, enableKakuyomuEmphasis: false }), source.length);
   }
@@ -44,6 +66,58 @@ test("空の傍点に続く傍点を巻き込まない", () => {
   assert.equal(source.match(NOVEL_RUBY_REGEXP), null);
   assert.deepEqual(source.match(KAKUYOMU_EMPHASIS_REGEXP), ["《《》》", "《《段階》》"]);
   assert.equal(removeNovelMarkup(source, true), "試験段階");
+  assert.equal(countNovelCharacters(source, { excludeRuby: true, enableKakuyomuEmphasis: true }), 4);
+  assert.deepEqual(livePreview(source), [["hide", "《《》》"], ...emphasisMarks("段階")]);
+});
+
+test("未閉じの傍点を残し、後続の正しい傍点だけを変換する", () => {
+  for (const prefix of ["試験《《段階》の", "未完《《文", "試験《《段階》\n次の行の", "未完《《\r\n"]) {
+    const source = prefix + "《《次》》";
+    assert.deepEqual(parseNovelMarkup(source, true), [
+      { type: "text", text: prefix },
+      { type: "emphasis", text: "次" }
+    ]);
+    assert.equal(removeNovelMarkup(source, true), prefix + "次");
+    assert.equal(countNovelCharacters(source, { excludeRuby: true, enableKakuyomuEmphasis: true }), prefix.length + 1);
+    assert.deepEqual(livePreview(source), emphasisMarks("次"));
+  }
+});
+
+test("カクヨム傍点は改行を越えず、途中にある正常なルビは変換する", () => {
+  const source = "前《《未完\n漢字《かんじ》の文》》";
+  assert.equal(removeNovelMarkup(source, true), "前《《未完\n漢字の文》》");
+  assert.deepEqual(livePreview(source).filter(([kind]) => kind !== "hide"), [
+    ["ruby", "漢字《かんじ》"], ["rt", "かんじ"]
+  ]);
+});
+
+test("傍点の中のルビは閉じ括弧まで文字として扱い、外側のルビだけを装飾する", () => {
+  for (const body of ["漢字《かんじ》", "｜かな《カナ》の文", "一《いち》二《に》"]) {
+    const source = "《《" + body + "》》次《つぎ》";
+    assert.deepEqual(parseNovelMarkup(source, true), [
+      { type: "emphasis", text: body },
+      { type: "ruby", base: "次", ruby: "つぎ" }
+    ]);
+    assert.equal(removeNovelMarkup(source, true), body + "次");
+    assert.deepEqual(livePreview(source), [
+      ...emphasisMarks(body),
+      ["ruby", "次《つぎ》"], ["hide", "《"], ["rt", "つぎ"], ["hide", "》"]
+    ]);
+  }
+});
+
+test("表の末尾や単独行の半角パイプを次の行のルビ記号として消さない", () => {
+  for (const prefix of ["| 見出し1 | 見出し2 |\n\n", "|\r\n", "|  \n", "| 前の行\n"]) {
+    const source = prefix + "漢字《かんじ》";
+    for (const enabled of [true, false]) {
+      assert.deepEqual(parseNovelMarkup(source, enabled), [
+        { type: "text", text: prefix },
+        { type: "ruby", base: "漢字", ruby: "かんじ" }
+      ]);
+      assert.equal(removeNovelMarkup(source, enabled), prefix + "漢字");
+      assert.equal(countNovelCharacters(source, { excludeRuby: true, enableKakuyomuEmphasis: enabled }), prefix.length + 2);
+    }
+  }
 });
 
 test("傍点の前後にあるルビと青空文庫形式の傍点を独立して扱う", () => {
@@ -69,6 +143,51 @@ test("複数行の選択範囲に付けた青空文庫形式の傍点を除去�
   const source = "｜あい\nうえ《﹅﹅﹅﹅》";
   assert.equal(removeNovelMarkup(source, true), "あい\nうえ");
   assert.equal(removeNovelMarkup(source, false), "あい\nうえ");
+});
+
+test("複数行にカクヨム傍点を挿入して除去すると空行や改行コードも元に戻る", async () => {
+  const commands = new Map();
+  const plugin = new Plugin();
+  Object.assign(plugin, {
+    app: { workspace: { on() {} } },
+    loadData() { return {}; },
+    applyStyleSettings() {},
+    addStatusBarItem() {},
+    addSettingTab() {},
+    registerEditorExtension() {},
+    registerMarkdownPostProcessor() {},
+    registerEvent() {},
+    refreshDisplays() {},
+    addCommand(command) { commands.set(command.id, command.editorCallback); }
+  });
+  await plugin.onload();
+
+  for (const newline of ["\n", "\r\n"]) {
+    const original = ["試験", "", "段階", ""].join(newline);
+    let selection = original;
+    const editor = {
+      getSelection: () => selection,
+      replaceSelection(text) { selection = text; }
+    };
+    commands.get("insert-japanese-novel-emphasis")(editor);
+    assert.equal(selection, ["《《試験》》", "", "《《段階》》", ""].join(newline));
+    assert.deepEqual(livePreview(selection), [...emphasisMarks("試験"), ...emphasisMarks("段階")]);
+    commands.get("remove-japanese-novel-markup")(editor);
+    assert.equal(selection, original);
+  }
+});
+
+test("傍点の中のルビ風の文字列は空白マークの除外対象にしない", () => {
+  const plugin = new Plugin();
+  plugin.settings = { enableRubyRendering: true, enableKakuyomuEmphasis: true, showWhitespaceMarks: true };
+  const state = EditorState.create({ doc: "《《｜あ　い《よみ》》》｜う　え《よみ》" });
+  const view = { state, visibleRanges: [{ from: 0, to: state.doc.length }] };
+  const { decorations } = plugin.createInvisiblesExtension().create(view);
+  const cursor = decorations.iter();
+  assert.equal(cursor.from, state.doc.toString().indexOf("　"));
+  assert.equal(cursor.value.spec.class, "jnt-ws-full");
+  cursor.next();
+  assert.equal(cursor.value, null);
 });
 
 test("入力途中の傍点や改行をまたぐ読みをルビにしない", () => {

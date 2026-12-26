@@ -11,7 +11,7 @@ import {
   getHeadingSections,
   HeadingSection
 } from "./count";
-import { KAKUYOMU_EMPHASIS_REGEXP, NOVEL_RUBY_REGEXP, parseNovelMarkup, removeNovelMarkup } from "./parser";
+import { parseNovelMarkup, removeNovelMarkup, scanNovelMarkup } from "./parser";
 import {
   DEFAULT_SETTINGS,
   JapaneseNovelToolSettings,
@@ -356,7 +356,6 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     const builder = new RangeSetBuilder<Decoration>();
     const selections = view.state.selection.ranges;
     let lastLine = -1;
-    type PendingDecoration = { from: number; to: number; decoration: Decoration };
 
     for (const visibleRange of view.visibleRanges) {
       for (let pos = visibleRange.from; pos <= visibleRange.to;) {
@@ -372,100 +371,43 @@ export default class JapaneseNovelToolPlugin extends Plugin {
           continue;
         }
 
-        const pending: PendingDecoration[] = [];
+        for (const match of scanNovelMarkup(line.text, this.settings.enableKakuyomuEmphasis)) {
+          const from = line.from + match.from;
+          const to = line.from + match.to;
+          if (this.isExcludedSyntax(view, from + 1)) continue;
 
-        if (/《[^》]+》/.test(line.text)) {
-          NOVEL_RUBY_REGEXP.lastIndex = 0;
-          let match: RegExpExecArray | null;
-          while ((match = NOVEL_RUBY_REGEXP.exec(line.text)) !== null) {
-            const body = match.groups?.body1 || match.groups?.body2;
-            const rubyText = match.groups?.ruby;
-            if (!body || !rubyText) continue;
-
-            const matchStart = line.from + match.index;
-            const matchEnd = matchStart + match[0].length;
-            if (selections.some((range) => range.to >= matchStart && range.from <= matchEnd)) {
+          if (match.type === "emphasis") {
+            if (!match.text) {
+              builder.add(from, to, Decoration.replace({}));
               continue;
             }
-
-            if (this.isExcludedSyntax(view, matchStart + 1)) {
-              continue;
-            }
-
-            const fullMatchText = match[0];
-            const bodyIndex = fullMatchText.indexOf(body);
-            const prefixLength = bodyIndex;
-            const isTablePipe = prefixLength === 1 && fullMatchText[0] === "|" && body.startsWith(" ");
-
-            if (prefixLength > 0 && !isTablePipe) {
-              pending.push({ from: matchStart, to: matchStart + prefixLength, decoration: Decoration.replace({}) });
-            }
-
-            let rubyContentStart = matchStart + prefixLength;
-            if (isTablePipe) {
-              rubyContentStart += 1;
-              const kanjiMatch = body.match(/[一-龠々仝〆〇ヶ]+$/);
-              if (kanjiMatch && body.length - 1 > kanjiMatch[0].length) {
-                rubyContentStart = matchStart + prefixLength + (body.length - kanjiMatch[0].length);
-              }
-            }
-
-            pending.push({
-              from: rubyContentStart,
-              to: matchEnd,
-              decoration: Decoration.mark({ tagName: "ruby", class: "jnt-ruby" })
-            });
-
-            const bodyEndRel = bodyIndex + body.length;
-            const startDelimStart = matchStart + bodyEndRel;
-            const startDelimEnd = startDelimStart + "《".length;
-            pending.push({ from: startDelimStart, to: startDelimEnd, decoration: Decoration.replace({}) });
-
-            const rubyStart = startDelimEnd;
-            const rubyEnd = rubyStart + rubyText.length;
-            if (rubyEnd > rubyStart) {
-              pending.push({ from: rubyStart, to: rubyEnd, decoration: Decoration.mark({ tagName: "rt" }) });
-            }
-
-            const endDelimStart = rubyEnd;
-            const endDelimEnd = matchEnd;
-            if (endDelimEnd > endDelimStart) {
-              pending.push({ from: endDelimStart, to: endDelimEnd, decoration: Decoration.replace({}) });
-            }
+            const bodyStart = from + "《《".length;
+            const bodyEnd = bodyStart + match.text.length;
+            builder.add(from, bodyStart, Decoration.replace({}));
+            builder.add(bodyStart, bodyEnd, Decoration.mark({ class: "jnt-emphasis" }));
+            builder.add(bodyEnd, to, Decoration.replace({}));
+            continue;
           }
-        }
 
-        if (this.settings.enableKakuyomuEmphasis) {
-          KAKUYOMU_EMPHASIS_REGEXP.lastIndex = 0;
-          let emphasisMatch: RegExpExecArray | null;
-          while ((emphasisMatch = KAKUYOMU_EMPHASIS_REGEXP.exec(line.text)) !== null) {
-            const body = emphasisMatch.groups?.body;
-            if (!body) continue;
-
-            const matchStart = line.from + emphasisMatch.index;
-            const matchEnd = matchStart + emphasisMatch[0].length;
-            if (selections.some((range) => range.to >= matchStart && range.from <= matchEnd)) {
-              continue;
-            }
-            if (this.isExcludedSyntax(view, matchStart + 1)) {
-              continue;
-            }
-
-            const bodyStart = matchStart + "《《".length;
-            const bodyEnd = bodyStart + body.length;
-            pending.push({ from: matchStart, to: bodyStart, decoration: Decoration.replace({}) });
-            pending.push({
-              from: bodyStart,
-              to: bodyEnd,
-              decoration: Decoration.mark({ class: "jnt-emphasis" })
-            });
-            pending.push({ from: bodyEnd, to: matchEnd, decoration: Decoration.replace({}) });
+          const { base, prefixLength, ruby } = match;
+          const isTablePipe = line.text[match.from] === "|" && base.startsWith(" ");
+          let baseStart = from + prefixLength;
+          const baseEnd = baseStart + base.length;
+          if (isTablePipe) {
+            const kanji = base.match(/[一-龠々仝〆〇ヶ]+$/);
+            baseStart = kanji ? baseEnd - kanji[0].length : baseStart + 1;
+            if (baseStart >= baseEnd) continue;
+          } else if (prefixLength > 0) {
+            builder.add(from, baseStart, Decoration.replace({}));
           }
-        }
 
-        pending
-          .sort((a, b) => a.from - b.from || a.to - b.to)
-          .forEach((item) => builder.add(item.from, item.to, item.decoration));
+          const rubyStart = baseEnd + "《".length;
+          const rubyEnd = rubyStart + ruby.length;
+          builder.add(baseStart, to, Decoration.mark({ tagName: "ruby", class: "jnt-ruby" }));
+          builder.add(baseEnd, rubyStart, Decoration.replace({}));
+          builder.add(rubyStart, rubyEnd, Decoration.mark({ tagName: "rt" }));
+          builder.add(rubyEnd, to, Decoration.replace({}));
+        }
 
         pos = line.to + 1;
       }
@@ -529,10 +471,8 @@ export default class JapaneseNovelToolPlugin extends Plugin {
           let excludedRanges: Array<{ from: number; to: number }> | null = null;
           if (this.settings.enableRubyRendering && line.text.includes("《")) {
             excludedRanges = [];
-            NOVEL_RUBY_REGEXP.lastIndex = 0;
-            let rubyMatch: RegExpExecArray | null;
-            while ((rubyMatch = NOVEL_RUBY_REGEXP.exec(line.text)) !== null) {
-              excludedRanges.push({ from: rubyMatch.index, to: rubyMatch.index + rubyMatch[0].length });
+            for (const match of scanNovelMarkup(line.text, this.settings.enableKakuyomuEmphasis)) {
+              if (match.type === "ruby") excludedRanges.push({ from: match.from, to: match.to });
             }
           }
 
@@ -803,6 +743,7 @@ function renderNovelMarkup(root: HTMLElement, enableKakuyomuEmphasis: boolean): 
         continue;
       }
 
+      if (!token.text) continue;
       const span = createSpan();
       span.addClass("jnt-emphasis");
       span.appendText(token.text);
@@ -903,7 +844,8 @@ function insertEmphasis(editor: Editor, format: "kakuyomu" | "aozora", emphasisM
     editor.replaceSelection(selection.length > 0 ? `｜${selection}《${mark.repeat(markCount)}》` : `｜《${mark}》`);
     return;
   }
-  editor.replaceSelection(selection.length > 0 ? `《《${selection}》》` : "《《》》");
+  const marked = selection.replace(/[^\r\n\u2028\u2029]+/g, "《《$&》》");
+  editor.replaceSelection(selection.length > 0 ? marked : "《《》》");
   if (selection.length === 0) {
     const cursor = editor.getCursor();
     editor.setCursor({ line: cursor.line, ch: Math.max(0, cursor.ch - 2) });

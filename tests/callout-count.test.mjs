@@ -1,34 +1,7 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
-import { build } from "esbuild";
 import { EditorState } from "@codemirror/state";
-
-const require = createRequire(import.meta.url);
-const timers = new Map();
-let timerId = 0;
-const { outputFiles } = await build({
-  entryPoints: ["src/main.ts"],
-  bundle: true,
-  platform: "node",
-  format: "cjs",
-  packages: "external",
-  write: false
-});
-const module = { exports: {} };
-runInNewContext(outputFiles[0].text, {
-  module,
-  exports: module.exports,
-  require: (name) => name === "obsidian"
-    ? { Plugin: class {}, PluginSettingTab: class {} }
-    : require(name),
-  window: {
-    setTimeout: (callback) => { timers.set(++timerId, callback); return timerId; },
-    clearTimeout: (id) => timers.delete(id)
-  }
-});
-const Plugin = module.exports.default;
+import { Plugin, timers } from "./plugin.mjs";
 
 function setup(source, excludeCallouts = true) {
   const plugin = new Plugin();

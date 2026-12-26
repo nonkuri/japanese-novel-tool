@@ -3,69 +3,56 @@ export type NovelToken =
   | { type: "ruby"; base: string; ruby: string }
   | { type: "emphasis"; text: string };
 
-const ANNOTATION_START = "《";
+// 半角パイプは表の区切りにも使われるため行内に限る。全角パイプは
+// 複数行に付けた青空文庫形式の傍点を除去できるよう、改行を許す。
+export const NOVEL_RUBY_REGEXP = /(?<base>[一-龠々仝〆〇ヶ]+|\|[^|｜《》\r\n\u2028\u2029]+|｜[^|｜《》]+)《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
+// 傍点の中では、対になった単独の《…》は本文。改行や次の《《はまたがない。
+export const KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>(?:[^《》\r\n\u2028\u2029]|《[^《》\r\n\u2028\u2029]*》)*)》》/gm;
+const NOVEL_MARKUP_REGEXP = new RegExp(KAKUYOMU_EMPHASIS_REGEXP.source + "|" + NOVEL_RUBY_REGEXP.source, "gm");
 
-// 「《《」の片方が親文字や読みに含まれると傍点がルビに化ける。
-// パイプ指定の親文字は従来どおり複数行を許し、読みは行内に限る。
-export const NOVEL_RUBY_REGEXP = /(?:[|｜]?(?<body1>[一-龠々仝〆〇ヶ]+)|[|｜](?<body2>[^|｜《》]+))《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
-const NOVEL_RUBY_STICKY_REGEXP = new RegExp(NOVEL_RUBY_REGEXP.source, "y");
-// 挿入直後の「《《》》」もそこで区切り、次の傍点を巻き込まない。
-export const KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>.*?)》》/gm;
-const RUBY_CANDIDATE_CHAR_REGEXP = /[|｜一-龠々仝〆〇ヶ]/;
+type MarkupMatch = { from: number; to: number } & (
+  | { type: "emphasis"; text: string }
+  | { type: "ruby"; base: string; ruby: string; prefixLength: number }
+);
+
+// 両ビューで同じ順序で記法を消費し、傍点の内側にルビを重ねない。
+export function* scanNovelMarkup(input: string, enableKakuyomuEmphasis: boolean): IterableIterator<MarkupMatch> {
+  if (!input.includes("《")) return;
+
+  const pattern = new RegExp(enableKakuyomuEmphasis ? NOVEL_MARKUP_REGEXP : NOVEL_RUBY_REGEXP);
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(input)) !== null) {
+    const { body, base, ruby } = match.groups!;
+    const from = match.index;
+    const to = pattern.lastIndex;
+    if (body !== undefined) {
+      yield { type: "emphasis", from, to, text: body };
+    } else {
+      const prefixLength = base.startsWith("|") || base.startsWith("｜") ? 1 : 0;
+      yield { type: "ruby", from, to, base: base.slice(prefixLength), ruby, prefixLength };
+    }
+  }
+}
 
 export function parseNovelMarkup(input: string, enableKakuyomuEmphasis: boolean): NovelToken[] {
   const tokens: NovelToken[] = [];
   let plainStart = 0;
-  let index = 0;
-
-  const flushPlainText = (end: number) => {
-    if (end <= plainStart) return;
-    const text = input.slice(plainStart, end);
-    const last = tokens[tokens.length - 1];
-    if (last?.type === "text") {
-      last.text += text;
-      return;
+  for (const match of scanNovelMarkup(input, enableKakuyomuEmphasis)) {
+    if (match.from > plainStart) {
+      tokens.push({ type: "text", text: input.slice(plainStart, match.from) });
     }
-    tokens.push({ type: "text", text });
-  };
-
-  while (index < input.length) {
-    const char = input.charAt(index);
-
-    if (enableKakuyomuEmphasis && char === ANNOTATION_START && input.startsWith("《《", index)) {
-      const end = input.indexOf("》》", index + 2);
-      if (end !== -1) {
-        flushPlainText(index);
-        tokens.push({ type: "emphasis", text: input.slice(index + 2, end) });
-        index = end + 2;
-        plainStart = index;
-        continue;
-      }
+    if (match.type === "emphasis") {
+      tokens.push({ type: "emphasis", text: match.text });
+    } else if (isEmphasisAnnotation(match.ruby)) {
+      tokens.push({ type: "emphasis", text: match.base });
+    } else {
+      tokens.push({ type: "ruby", base: match.base, ruby: match.ruby });
     }
-
-    // ルビは「｜」「|」または漢字類からしか始まらないので、それ以外の文字では照合しない
-    if (RUBY_CANDIDATE_CHAR_REGEXP.test(char)) {
-      NOVEL_RUBY_STICKY_REGEXP.lastIndex = index;
-      const rubyMatch = NOVEL_RUBY_STICKY_REGEXP.exec(input);
-      if (rubyMatch) {
-        const base = rubyMatch.groups?.body1 || rubyMatch.groups?.body2 || "";
-        const ruby = rubyMatch.groups?.ruby || "";
-        flushPlainText(index);
-        if (isEmphasisAnnotation(ruby)) {
-          tokens.push({ type: "emphasis", text: base });
-        } else {
-          tokens.push({ type: "ruby", base, ruby });
-        }
-        index += rubyMatch[0].length;
-        plainStart = index;
-        continue;
-      }
-    }
-
-    index += 1;
+    plainStart = match.to;
   }
-
-  flushPlainText(input.length);
+  if (plainStart < input.length) {
+    tokens.push({ type: "text", text: input.slice(plainStart) });
+  }
   return tokens;
 }
 
