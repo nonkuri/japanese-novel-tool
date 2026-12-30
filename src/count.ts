@@ -89,66 +89,87 @@ export function prepareTextForCount(source: string, options: CountOptions, start
   return text;
 }
 
+// これらを含む行は、他の行との組み合わせで数え方が変わりうる（見出し、引用、コメント、リンクなど）
+const CONTEXTUAL_CHARACTER_PATTERN = /[#*_~=`>[\]()!|%\\+-]/;
+const NUMBERED_LIST_PATTERN = /^\s*\d+\.(?:\s|$)/;
+
 /**
- * 1行の編集による文字数の増減を返す。ルビ・リンク・行内コメントの中の編集も正しく数えるため、
- * 変更した文字ではなく行全体を数え直して差を取る。前後の行を見ないと決まらないときは null。
+ * 1行の編集による文字数の増減を返す。差分で計算するのは、ふつうの本文と、行内で閉じたルビ・
+ * 傍点だけの行に限る。それ以外は null を返すので、全体を数え直すこと。
  */
 export function countLineDelta(oldLine: string, newLine: string, options: CountOptions): number | null {
-  const lines = [oldLine, newLine];
-  // 空行に文字が入ると、次の行が --- なら見出しになり、直前が Callout なら除外の範囲も変わる
-  if (lines.some((line) => line.trim() === "")) {
-    return null;
-  }
-  // 引用でなくなった行は、次の行が --- だと見出しになる
-  if (BLOCKQUOTE_PATTERN.test(oldLine) !== BLOCKQUOTE_PATTERN.test(newLine)) {
-    return null;
-  }
-  // %% の数が変わると、別の行の %% との対応も変わる
-  if (options.excludeComments && countCommentMarkers(oldLine) !== countCommentMarkers(newLine)) {
-    return null;
-  }
-  // 記号だけの箇条書きは、除外するときに次の行の先頭の空白まで含めて取り除かれる
-  if (options.excludeMarkdownControls && lines.some((line) => /^\s*(?:[-*+]|\d+\.)\s*$/.test(line))) {
-    return null;
-  }
-  // コードブロックの囲みが変わると、後続の見出しの判定も変わる
-  if (lines.some((line) => FENCE_PATTERN.test(line) || line.includes("```"))) {
+  // 引用も数える設定なら、引用の記号が変わらない限り本文と同じように扱える
+  const quote = options.excludeCallouts || options.excludeMarkdownControls
+    ? ""
+    : /^[ \t]*>[ \t]*/.exec(oldLine)?.[0] ?? "";
+  if (!newLine.startsWith(quote)) {
     return null;
   }
 
   const counts: number[] = [];
-  for (const line of lines) {
-    const text = prepareTextForCount(`\n${line}\n`, options);
-    // 記号が残っていれば、複数行にまたがる記法の一部かもしれない
-    if ((options.excludeRuby && /[《》]/.test(text)) || (options.excludeMarkdownControls && /[[\]`]/.test(text))) {
+  for (const line of [oldLine.slice(quote.length), newLine.slice(quote.length)]) {
+    if (line.trim() === "" || CONTEXTUAL_CHARACTER_PATTERN.test(line) || NUMBERED_LIST_PATTERN.test(line)) {
+      return null;
+    }
+    const text = prepareTextForCount(line, options);
+    // 記号が残っていれば、｜ から次の行の《》へ続くルビかもしれない
+    if (options.excludeRuby && /[《》｜]/.test(text)) {
       return null;
     }
     counts.push(text.length);
   }
+  // 記号だけの行の次では、Markdown制御文字と一緒に行頭の空白も除外される
+  if (options.excludeMarkdownControls && getIndent(oldLine) !== getIndent(newLine)) {
+    return null;
+  }
   return counts[1] - counts[0];
 }
 
-function countCommentMarkers(line: string): number {
-  return line.split("%%").length - 1;
+function getIndent(line: string): string {
+  return /^\s*/.exec(line)?.[0] ?? "";
 }
 
 /**
- * 複数行コメントが含まれうる行の範囲（両端を含む）を返す。%% が奇数個の行で開閉するとみなす。
- * セクションごとに数えると対応が変わりうるため、個々のコメントではなく全体を広めに取る。
+ * ふつうの本文の行でも、差分では計算できない行を判定する関数を返す。
+ * 結果に影響する記号の編集では全体を数え直すため、次の数え直しまで使い回せる。
  */
-export function findMultilineCommentRange(source: string): { from: number; to: number } | null {
-  if (!source.includes("%%")) {
-    return null;
+export function createContextualLineTest(source: string, options: CountOptions): (line: number) => boolean {
+  const lines = splitLines(source);
+  const hasComment = options.excludeComments && source.includes("%%");
+  // コメントや Callout を除いた後に前後の行がつながり、見出しの判定が変わることがある
+  if (options.excludeHeadings
+    && (hasComment || (options.excludeCallouts && lines.some((line) => CALLOUT_START_PATTERN.test(line))))) {
+    return () => true;
   }
-  let from = -1;
-  let to = -1;
-  splitLines(source).forEach((line, index) => {
-    const markers = countCommentMarkers(line);
-    if (markers === 0) return;
-    if (from < 0 && markers % 2 === 1) from = index;
-    to = index;
-  });
-  return from < 0 ? null : { from, to };
+  // 行内で閉じていない ｜ は、後ろの行の《》とつながることがある
+  if (options.excludeRuby && lines.some((line) =>
+    line.includes("｜") && stripNovelMarkup(line, options.enableKakuyomuEmphasis).includes("｜"))) {
+    return () => true;
+  }
+  // 複数行にまたがるリンクの中の行は、リンク先として除外される
+  if (options.excludeMarkdownControls && lines.some(hasUnbalancedBrackets)) {
+    return () => true;
+  }
+
+  const contextual = new Set(findHeadings(lines).map((heading) => heading.line));
+  let commentStart = -1;
+  let commentEnd = -1;
+  if (hasComment) {
+    // %% が奇数個の行で開閉するとみなす。セクションごとに数えると対応が変わりうるため、
+    // 個々のコメントではなく全体を広めに取る
+    lines.forEach((line, index) => {
+      const markers = line.split("%%").length - 1;
+      if (markers === 0) return;
+      if (commentStart < 0 && markers % 2 === 1) commentStart = index;
+      commentEnd = index;
+    });
+  }
+  return (line) => contextual.has(line) || (commentStart >= 0 && line >= commentStart && line <= commentEnd);
+}
+
+function hasUnbalancedBrackets(line: string): boolean {
+  return /[[\]()]/.test(line)
+    && (line.split("[").length !== line.split("]").length || line.split("(").length !== line.split(")").length);
 }
 
 export function getHeadingSections(source: string, options: CountOptions): HeadingSection[] {

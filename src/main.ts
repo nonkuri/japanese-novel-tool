@@ -5,8 +5,8 @@ import { Editor, MarkdownPostProcessorContext, MarkdownView, Notice, Plugin, TFi
 import {
   countLineDelta,
   CountOptions,
+  createContextualLineTest,
   countNovelCharacters,
-  findMultilineCommentRange,
   formatCount,
   getHeadingAncestorsFromHeadings,
   getHeadingSectionRangeAtOffset,
@@ -14,7 +14,7 @@ import {
   HeadingSection,
   selectionCoversFrontmatter
 } from "./count";
-import { parseNovelMarkup, removeNovelMarkup, scanNovelMarkup } from "./parser";
+import { parseNovelMarkup, removeSelectedNovelMarkup, scanNovelMarkup } from "./parser";
 import {
   DEFAULT_SETTINGS,
   JapaneseNovelToolSettings,
@@ -295,7 +295,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
       decorations: DecorationSet;
       private countsByLine = new Map<number, number>();
       private sections: HeadingSection[] = [];
-      private commentRange: { from: number; to: number } | null = null;
+      private isContextualLine: (line: number) => boolean = () => false;
       private view: EditorView;
       private pendingFullRebuild = false;
       private pendingDeltas = new Map<number, number>();
@@ -310,38 +310,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
         this.view = update.view;
         if (update.docChanged) {
           this.decorations = this.decorations.map(update.changes);
-          if (plugin.shouldRebuildAllHeadingDecorations(update)) {
-            this.pendingFullRebuild = true;
-          } else {
-            update.changes.iterChanges((fromA, toA, fromB, _toB, inserted) => {
-              const oldText = update.startState.doc.sliceString(fromA, toA);
-              const newText = inserted.toString();
-              if (!plugin.canUseDeltaHeadingCountUpdate(oldText, newText)) {
-                this.pendingFullRebuild = true;
-                return;
-              }
-
-              // デルタ更新パスでは行の増減も見出しの変化もないため、
-              // 前回フル構築時のセクション一覧とコメントの範囲をそのまま使える
-              const newLine = update.view.state.doc.lineAt(fromB);
-              const targetLine = newLine.number - 1;
-              const delta = this.needsContext(targetLine)
-                ? null
-                : countLineDelta(update.startState.doc.lineAt(fromA).text, newLine.text, plugin.getCountOptions());
-              if (delta === null) {
-                this.pendingFullRebuild = true;
-                return;
-              }
-              if (delta === 0) {
-                return;
-              }
-
-              const headings = getHeadingAncestorsFromHeadings(this.sections, targetLine);
-              for (const heading of headings) {
-                this.pendingDeltas.set(heading.line, (this.pendingDeltas.get(heading.line) ?? 0) + delta);
-              }
-            });
-          }
+          this.applyChange(update);
           this.scheduleFlush();
         }
       }
@@ -350,10 +319,30 @@ export default class JapaneseNovelToolPlugin extends Plugin {
         this.clearPending();
       }
 
-      /** 見出しの行（下線形式を含む）と、複数行コメントの中かもしれない行 */
-      private needsContext(line: number): boolean {
-        return this.sections.some((section) => section.line === line)
-          || (this.commentRange !== null && line >= this.commentRange.from && line <= this.commentRange.to);
+      /** 1行の中の編集なら増減だけを記録し、それ以外は全体の数え直しを予約する。 */
+      private applyChange(update: ViewUpdate): void {
+        if (this.pendingFullRebuild) return;
+
+        const changes: Array<{ fromA: number; toA: number; fromB: number; toB: number }> = [];
+        update.changes.iterChangedRanges((fromA, toA, fromB, toB) => changes.push({ fromA, toA, fromB, toB }));
+        const [change] = changes;
+        const oldLine = update.startState.doc.lineAt(change.fromA);
+        const newLine = update.view.state.doc.lineAt(change.fromB);
+        const targetLine = newLine.number - 1;
+        const isSingleLine = changes.length === 1 && change.toA <= oldLine.to && change.toB <= newLine.to;
+        const delta = !isSingleLine || this.isContextualLine(targetLine)
+          ? null
+          : countLineDelta(oldLine.text, newLine.text, plugin.getCountOptions());
+        if (delta === null) {
+          this.pendingFullRebuild = true;
+          return;
+        }
+        if (delta === 0) return;
+
+        // 行の増減も見出しの変化もないため、前回の数え直しで得たセクション一覧から祖先見出しを引ける
+        for (const heading of getHeadingAncestorsFromHeadings(this.sections, targetLine)) {
+          this.pendingDeltas.set(heading.line, (this.pendingDeltas.get(heading.line) ?? 0) + delta);
+        }
       }
 
       private scheduleFlush(): void {
@@ -397,7 +386,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
         this.decorations = result.decorations;
         this.countsByLine = result.countsByLine;
         this.sections = result.sections;
-        this.commentRange = result.commentRange;
+        this.isContextualLine = result.isContextualLine;
       }
 
       private clearPending(): void {
@@ -596,14 +585,15 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     decorations: DecorationSet;
     countsByLine: Map<number, number>;
     sections: HeadingSection[];
-    commentRange: { from: number; to: number } | null;
+    isContextualLine: (line: number) => boolean;
   } {
     if (!this.settings.showHeadingCounts) {
-      return { decorations: Decoration.none, countsByLine: new Map(), sections: [], commentRange: null };
+      return { decorations: Decoration.none, countsByLine: new Map(), sections: [], isContextualLine: () => false };
     }
 
     const source = view.state.doc.toString();
-    const sections = getHeadingSections(source, this.getCountOptions());
+    const options = this.getCountOptions();
+    const sections = getHeadingSections(source, options);
     const countsByLine = new Map<number, number>();
     const decorations = sections.map((section) => {
       countsByLine.set(section.line, section.count);
@@ -613,8 +603,8 @@ export default class JapaneseNovelToolPlugin extends Plugin {
         side: 1
       }).range(line.to);
     });
-    const commentRange = this.settings.excludeCommentsFromCount ? findMultilineCommentRange(source) : null;
-    return { decorations: Decoration.set(decorations, true), countsByLine, sections, commentRange };
+    const isContextualLine = createContextualLineTest(source, options);
+    return { decorations: Decoration.set(decorations, true), countsByLine, sections, isContextualLine };
   }
 
   private replaceEditorHeadingDecoration(
@@ -631,49 +621,6 @@ export default class JapaneseNovelToolPlugin extends Plugin {
       }).range(line.to)],
       sort: true
     });
-  }
-
-  private canUseDeltaHeadingCountUpdate(oldText: string, newText: string): boolean {
-    const changedText = oldText + newText;
-    if (/[\r\n]/.test(changedText)) {
-      return false;
-    }
-
-    if (/[#*_~=`>[\]()!|｜《》﹅﹆・%]/.test(changedText)) {
-      return false;
-    }
-
-    return true;
-  }
-
-  private shouldRebuildAllHeadingDecorations(update: ViewUpdate): boolean {
-    let shouldRebuild = false;
-    let changeCount = 0;
-    update.changes.iterChangedRanges((fromA, _toA, fromB, toB) => {
-      changeCount += 1;
-      if (changeCount > 1) {
-        shouldRebuild = true;
-        return;
-      }
-
-      if (shouldRebuild) {
-        return;
-      }
-
-      const changedText = update.view.state.doc.sliceString(fromB, toB);
-      const line = update.view.state.doc.lineAt(fromB);
-      const oldLine = update.startState.doc.lineAt(fromA);
-      // 変更文字列だけでは、その行が Callout 内かどうかを判定できない。
-      // 引用行の編集はブロック全体の文脈を使って再集計する。
-      shouldRebuild = (this.settings.excludeCalloutsFromCount
-          && (/^[ \t]*>/.test(oldLine.text) || /^[ \t]*>/.test(line.text)))
-        || /^\s{0,3}#{1,6}\s/.test(oldLine.text)
-        || /^#{1,6}\s/.test(line.text)
-        || /\n\s{0,3}#{1,6}\s/.test(changedText)
-        || /^[=-]+$/.test(oldLine.text.trim())
-        || /^[=-]+$/.test(line.text.trim());
-    });
-    return shouldRebuild;
   }
 
   private async decorateReadingView(element: HTMLElement, context: MarkdownPostProcessorContext): Promise<void> {
@@ -939,7 +886,14 @@ function insertEmphasis(editor: Editor, format: "kakuyomu" | "aozora", emphasisM
 function removeMarkupFromSelection(editor: Editor, enableKakuyomuEmphasis: boolean): void {
   const selection = editor.getSelection();
   if (selection.length === 0) return;
-  editor.replaceSelection(removeNovelMarkup(selection, enableKakuyomuEmphasis));
+  const from = editor.getCursor("from");
+  const to = editor.getCursor("to");
+  editor.replaceSelection(removeSelectedNovelMarkup(
+    editor.getLine(from.line).slice(0, from.ch),
+    selection,
+    editor.getLine(to.line).slice(to.ch),
+    enableKakuyomuEmphasis
+  ));
 }
 
 function copyHeadingSection(editor: Editor, includeHeading: boolean): void {

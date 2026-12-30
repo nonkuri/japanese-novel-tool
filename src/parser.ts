@@ -73,6 +73,37 @@ export function removeNovelMarkup(input: string, enableKakuyomuEmphasis: boolean
   return stripNovelMarkup(input, enableKakuyomuEmphasis);
 }
 
+/**
+ * 選択範囲のルビと傍点を除去する。リンクの途中から、または途中まで選択していても、
+ * [[リンク先|表示名]] のリンク先と区切りは変えない。before と after は同じ行の選択範囲の前後。
+ */
+export function removeSelectedNovelMarkup(
+  before: string,
+  selection: string,
+  after: string,
+  enableKakuyomuEmphasis: boolean
+): string {
+  const remove = (text: string): string => removeNovelMarkup(text, enableKakuyomuEmphasis);
+
+  // 選択範囲より前で [[ が開いている
+  let head = "";
+  if (/\[\[[^\[\]|\r\n]*$/.test(before)) {
+    head = /^[^\[\]|\r\n]*\|(?=[^\[\]\r\n]*\]\])/.exec(selection + after)?.[0] ?? "";
+    if (head.length >= selection.length) return selection;
+  }
+  const rest = selection.slice(head.length);
+
+  // 選択範囲の最後のリンクが、選択範囲より後ろで閉じている
+  const tail = /\[\[[^\[\]|\r\n]*(\|[^\[\]\r\n]*)?$/.exec(rest);
+  if (tail && /^[^\[\]\r\n]*\]\]/.test(after)) {
+    const aliasStart = tail[1] === undefined ? rest.length : rest.length - tail[1].length + 1;
+    if (tail[1] !== undefined || /^[^\]]*\|/.test(after)) {
+      return head + remove(rest.slice(0, tail.index)) + rest.slice(tail.index, aliasStart) + remove(rest.slice(aliasStart));
+    }
+  }
+  return head + remove(rest);
+}
+
 function isEmphasisAnnotation(annotation: string): boolean {
   const chars = Array.from(annotation);
   if (chars.length === 0) {

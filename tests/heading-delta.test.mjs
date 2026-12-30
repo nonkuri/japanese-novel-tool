@@ -35,16 +35,15 @@ function type(source, text, overrides = {}) {
   return { count: counter.countsByLine.get(0), rebuilt };
 }
 
-test("行内の記法の編集は、全体を数え直さずに正しく反映する", () => {
+test("ふつうの本文とルビの編集は、全体を数え直さずに正しく反映する", () => {
   assert.deepEqual(type("# 章\n本¦文", "あ"), { count: 3, rebuilt: false });
   assert.deepEqual(type("# 章\n月《つ¦き》", "う"), { count: 1, rebuilt: false });
   assert.deepEqual(type("# 章\n｜はな子《はな¦こ》", -1), { count: 3, rebuilt: false });
-  assert.deepEqual(type("# 章\n本文%%メ¦モ%%", "あ"), { count: 2, rebuilt: false });
-  const controls = { excludeMarkdownControlsFromCount: true };
-  assert.deepEqual(type("# 章\n[[人物¦/花子|花子]]と", "あ", controls), { count: 3, rebuilt: false });
+  assert.deepEqual(type("# 章\n《《傍¦点》》の語", "あ"), { count: 5, rebuilt: false });
 });
 
-test("前後の行で結果が変わる編集は、全体を数え直す", () => {
+test("前後の行で結果が変わりうる編集は、全体を数え直す", () => {
+  const controls = { excludeMarkdownControlsFromCount: true };
   for (const [source, text, overrides] of [
     ["# 章\n%%\nメ¦モ\n%%\n本文", "あ"],
     ["# 章\n%¦%メモ\n本文%%", "あ"],
@@ -52,6 +51,15 @@ test("前後の行で結果が変わる編集は、全体を数え直す", () =>
     ["# 章\n見出¦し\n---\n本文", "あ"],
     ["# 章\n¦> 引用\n---\n本文", "あ", { excludeCalloutsFromCount: false }],
     ["# 章\n¦```\n## 節\n```", "あ"],
+    ["# 章\n本文%%メ¦モ%%", "あ"],
+    ["# 章\n[[人物¦/花子|花子]]と", "あ", controls],
+    ["# 章\n本文\n#¦", "日記", { ...controls, excludeNewlinesFromCount: false }],
+    ["# 章\n> [!note]\n%%注%%> [¦!note]\n本文", " "],
+    ["# 章\n[参照](\nhttps://example.com/¦)", "a", controls],
+    ["# 章\n[参照](\nhttps:¦//example.com/\n)", "a", controls],
+    ["# 章\n> [!note]\n%%注%%¦\n> 本文\n末尾", "あ"],
+    ["# 章\n¦｜複数\n行《よみ》", -1],
+    ["# 章\n｜複数\n¦｜はな子《はなこ》", -1],
     // ルビでなくなる編集と、前の行の ｜ から続くルビ
     ["# 章\n月¦《つき》", "ひ"],
     ["# 章\n｜複数\nい《よ¦み》", "あ"]

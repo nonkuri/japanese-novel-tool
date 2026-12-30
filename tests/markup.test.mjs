@@ -15,7 +15,7 @@ const { outputFiles } = await build({
 });
 const {
   KAKUYOMU_EMPHASIS_REGEXP, NOVEL_RUBY_REGEXP,
-  parseNovelMarkup, removeNovelMarkup, countNovelCharacters
+  parseNovelMarkup, removeNovelMarkup, removeSelectedNovelMarkup, countNovelCharacters
 } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
 
 // 先頭に空行を置き、編集中の行を装飾しないエディタの挙動を再現する。
@@ -169,6 +169,8 @@ test("複数行にカクヨム傍点を挿入して除去すると空行や改�
     let selection = original;
     const editor = {
       getSelection: () => selection,
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: () => "",
       replaceSelection(text) { selection = text; }
     };
     commands.get("insert-japanese-novel-emphasis")(editor);
@@ -219,4 +221,23 @@ test("リンクの外の半角パイプは従来どおりルビの範囲を示�
   assert.equal(removeNovelMarkup("|はな子《はなこ》", true), "はな子");
   assert.equal(removeNovelMarkup("|[[花子]]《はなこ》", true), "[[花子]]");
   assert.equal(removeNovelMarkup("[[閉じていない|はな子《はなこ》", true), "[[閉じていないはな子");
+});
+
+test("リンクの一部だけを選択してルビを除去しても、リンク先と区切りを変えない", () => {
+  // « » は選択範囲
+  for (const [source, expected] of [
+    ["[[人物/«花子|花子]]と月《つき》»", "[[人物/花子|花子]]と月"],
+    ["[[人物/花子«|花子《はなこ》]]»", "[[人物/花子|花子]]"],
+    ["[[人物/«花子|花子《はなこ》»]]", "[[人物/花子|花子]]"],
+    ["月《つき》と«鐘《かね》と[[人物/花子|花子《はなこ》»]]", "月《つき》と鐘と[[人物/花子|花子]]"],
+    ["[[人物/花子|«花子《はなこ》»]]", "[[人物/花子|花子]]"],
+    ["[[«月《つき》»|月]]", "[[月《つき》|月]]"],
+    ["«[[月《つき》»|月]]", "[[月《つき》|月]]"],
+    ["《《«漢字《かんじ》»》》", "《《漢字》》"],
+    ["[[閉じていない«|はな子《はなこ》»", "[[閉じていないはな子"],
+    ["«《《[[人物/花子|花子]]》》»", "[[人物/花子|花子]]"]
+  ]) {
+    const [before, selection, after] = source.split(/[«»]/);
+    assert.equal(before + removeSelectedNovelMarkup(before, selection, after, true) + after, expected, source);
+  }
 });

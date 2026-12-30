@@ -84,6 +84,24 @@ function stripNovelMarkup(input, enableKakuyomuEmphasis) {
 function removeNovelMarkup(input, enableKakuyomuEmphasis) {
   return stripNovelMarkup(input, enableKakuyomuEmphasis);
 }
+function removeSelectedNovelMarkup(before, selection, after, enableKakuyomuEmphasis) {
+  var _a, _b;
+  const remove = (text) => removeNovelMarkup(text, enableKakuyomuEmphasis);
+  let head = "";
+  if (/\[\[[^\[\]|\r\n]*$/.test(before)) {
+    head = (_b = (_a = /^[^\[\]|\r\n]*\|(?=[^\[\]\r\n]*\]\])/.exec(selection + after)) == null ? void 0 : _a[0]) != null ? _b : "";
+    if (head.length >= selection.length) return selection;
+  }
+  const rest = selection.slice(head.length);
+  const tail = /\[\[[^\[\]|\r\n]*(\|[^\[\]\r\n]*)?$/.exec(rest);
+  if (tail && /^[^\[\]\r\n]*\]\]/.test(after)) {
+    const aliasStart = tail[1] === void 0 ? rest.length : rest.length - tail[1].length + 1;
+    if (tail[1] !== void 0 || /^[^\]]*\|/.test(after)) {
+      return head + remove(rest.slice(0, tail.index)) + rest.slice(tail.index, aliasStart) + remove(rest.slice(aliasStart));
+    }
+  }
+  return head + remove(rest);
+}
 function isEmphasisAnnotation(annotation) {
   const chars = Array.from(annotation);
   if (chars.length === 0) {
@@ -145,51 +163,61 @@ function prepareTextForCount(source, options, startsAtTop = false) {
   }
   return text;
 }
+var CONTEXTUAL_CHARACTER_PATTERN = /[#*_~=`>[\]()!|%\\+-]/;
+var NUMBERED_LIST_PATTERN = /^\s*\d+\.(?:\s|$)/;
 function countLineDelta(oldLine, newLine, options) {
-  const lines = [oldLine, newLine];
-  if (lines.some((line) => line.trim() === "")) {
-    return null;
-  }
-  if (BLOCKQUOTE_PATTERN.test(oldLine) !== BLOCKQUOTE_PATTERN.test(newLine)) {
-    return null;
-  }
-  if (options.excludeComments && countCommentMarkers(oldLine) !== countCommentMarkers(newLine)) {
-    return null;
-  }
-  if (options.excludeMarkdownControls && lines.some((line) => /^\s*(?:[-*+]|\d+\.)\s*$/.test(line))) {
-    return null;
-  }
-  if (lines.some((line) => FENCE_PATTERN.test(line) || line.includes("```"))) {
+  var _a, _b;
+  const quote = options.excludeCallouts || options.excludeMarkdownControls ? "" : (_b = (_a = /^[ \t]*>[ \t]*/.exec(oldLine)) == null ? void 0 : _a[0]) != null ? _b : "";
+  if (!newLine.startsWith(quote)) {
     return null;
   }
   const counts = [];
-  for (const line of lines) {
-    const text = prepareTextForCount(`
-${line}
-`, options);
-    if (options.excludeRuby && /[《》]/.test(text) || options.excludeMarkdownControls && /[[\]`]/.test(text)) {
+  for (const line of [oldLine.slice(quote.length), newLine.slice(quote.length)]) {
+    if (line.trim() === "" || CONTEXTUAL_CHARACTER_PATTERN.test(line) || NUMBERED_LIST_PATTERN.test(line)) {
+      return null;
+    }
+    const text = prepareTextForCount(line, options);
+    if (options.excludeRuby && /[《》｜]/.test(text)) {
       return null;
     }
     counts.push(text.length);
   }
-  return counts[1] - counts[0];
-}
-function countCommentMarkers(line) {
-  return line.split("%%").length - 1;
-}
-function findMultilineCommentRange(source) {
-  if (!source.includes("%%")) {
+  if (options.excludeMarkdownControls && getIndent(oldLine) !== getIndent(newLine)) {
     return null;
   }
-  let from = -1;
-  let to = -1;
-  splitLines(source).forEach((line, index) => {
-    const markers = countCommentMarkers(line);
-    if (markers === 0) return;
-    if (from < 0 && markers % 2 === 1) from = index;
-    to = index;
-  });
-  return from < 0 ? null : { from, to };
+  return counts[1] - counts[0];
+}
+function getIndent(line) {
+  var _a, _b;
+  return (_b = (_a = /^\s*/.exec(line)) == null ? void 0 : _a[0]) != null ? _b : "";
+}
+function createContextualLineTest(source, options) {
+  const lines = splitLines(source);
+  const hasComment = options.excludeComments && source.includes("%%");
+  if (options.excludeHeadings && (hasComment || options.excludeCallouts && lines.some((line) => CALLOUT_START_PATTERN.test(line)))) {
+    return () => true;
+  }
+  if (options.excludeRuby && lines.some((line) => line.includes("\uFF5C") && stripNovelMarkup(line, options.enableKakuyomuEmphasis).includes("\uFF5C"))) {
+    return () => true;
+  }
+  if (options.excludeMarkdownControls && lines.some(hasUnbalancedBrackets)) {
+    return () => true;
+  }
+  const contextual = new Set(findHeadings(lines).map((heading) => heading.line));
+  let commentStart = -1;
+  let commentEnd = -1;
+  if (hasComment) {
+    lines.forEach((line, index) => {
+      const markers = line.split("%%").length - 1;
+      if (markers === 0) return;
+      if (commentStart < 0 && markers % 2 === 1) commentStart = index;
+      commentEnd = index;
+    });
+  }
+  return (line) => contextual.has(line) || commentStart >= 0 && line >= commentStart && line <= commentEnd;
+}
+function hasUnbalancedBrackets(line) {
+  return /[[\]()]/.test(line) && (line.split("[").length !== line.split("]").length || line.split("(").length !== line.split(")").length);
 }
 function getHeadingSections(source, options) {
   const lines = splitLines(source);
@@ -1164,7 +1192,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
       constructor(view) {
         this.countsByLine = /* @__PURE__ */ new Map();
         this.sections = [];
-        this.commentRange = null;
+        this.isContextualLine = () => false;
         this.pendingFullRebuild = false;
         this.pendingDeltas = /* @__PURE__ */ new Map();
         this.timer = null;
@@ -1175,42 +1203,33 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
         this.view = update.view;
         if (update.docChanged) {
           this.decorations = this.decorations.map(update.changes);
-          if (plugin.shouldRebuildAllHeadingDecorations(update)) {
-            this.pendingFullRebuild = true;
-          } else {
-            update.changes.iterChanges((fromA, toA, fromB, _toB, inserted) => {
-              var _a;
-              const oldText = update.startState.doc.sliceString(fromA, toA);
-              const newText = inserted.toString();
-              if (!plugin.canUseDeltaHeadingCountUpdate(oldText, newText)) {
-                this.pendingFullRebuild = true;
-                return;
-              }
-              const newLine = update.view.state.doc.lineAt(fromB);
-              const targetLine = newLine.number - 1;
-              const delta = this.needsContext(targetLine) ? null : countLineDelta(update.startState.doc.lineAt(fromA).text, newLine.text, plugin.getCountOptions());
-              if (delta === null) {
-                this.pendingFullRebuild = true;
-                return;
-              }
-              if (delta === 0) {
-                return;
-              }
-              const headings = getHeadingAncestorsFromHeadings(this.sections, targetLine);
-              for (const heading of headings) {
-                this.pendingDeltas.set(heading.line, ((_a = this.pendingDeltas.get(heading.line)) != null ? _a : 0) + delta);
-              }
-            });
-          }
+          this.applyChange(update);
           this.scheduleFlush();
         }
       }
       destroy() {
         this.clearPending();
       }
-      /** 見出しの行（下線形式を含む）と、複数行コメントの中かもしれない行 */
-      needsContext(line) {
-        return this.sections.some((section) => section.line === line) || this.commentRange !== null && line >= this.commentRange.from && line <= this.commentRange.to;
+      /** 1行の中の編集なら増減だけを記録し、それ以外は全体の数え直しを予約する。 */
+      applyChange(update) {
+        var _a;
+        if (this.pendingFullRebuild) return;
+        const changes = [];
+        update.changes.iterChangedRanges((fromA, toA, fromB, toB) => changes.push({ fromA, toA, fromB, toB }));
+        const [change] = changes;
+        const oldLine = update.startState.doc.lineAt(change.fromA);
+        const newLine = update.view.state.doc.lineAt(change.fromB);
+        const targetLine = newLine.number - 1;
+        const isSingleLine = changes.length === 1 && change.toA <= oldLine.to && change.toB <= newLine.to;
+        const delta = !isSingleLine || this.isContextualLine(targetLine) ? null : countLineDelta(oldLine.text, newLine.text, plugin.getCountOptions());
+        if (delta === null) {
+          this.pendingFullRebuild = true;
+          return;
+        }
+        if (delta === 0) return;
+        for (const heading of getHeadingAncestorsFromHeadings(this.sections, targetLine)) {
+          this.pendingDeltas.set(heading.line, ((_a = this.pendingDeltas.get(heading.line)) != null ? _a : 0) + delta);
+        }
       }
       scheduleFlush() {
         if (this.timer !== null) {
@@ -1249,7 +1268,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
         this.decorations = result.decorations;
         this.countsByLine = result.countsByLine;
         this.sections = result.sections;
-        this.commentRange = result.commentRange;
+        this.isContextualLine = result.isContextualLine;
       }
       clearPending() {
         if (this.timer !== null) {
@@ -1410,10 +1429,11 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
   }
   buildEditorDecorationsWithCounts(view) {
     if (!this.settings.showHeadingCounts) {
-      return { decorations: import_view.Decoration.none, countsByLine: /* @__PURE__ */ new Map(), sections: [], commentRange: null };
+      return { decorations: import_view.Decoration.none, countsByLine: /* @__PURE__ */ new Map(), sections: [], isContextualLine: () => false };
     }
     const source = view.state.doc.toString();
-    const sections = getHeadingSections(source, this.getCountOptions());
+    const options = this.getCountOptions();
+    const sections = getHeadingSections(source, options);
     const countsByLine = /* @__PURE__ */ new Map();
     const decorations = sections.map((section) => {
       countsByLine.set(section.line, section.count);
@@ -1423,8 +1443,8 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
         side: 1
       }).range(line.to);
     });
-    const commentRange = this.settings.excludeCommentsFromCount ? findMultilineCommentRange(source) : null;
-    return { decorations: import_view.Decoration.set(decorations, true), countsByLine, sections, commentRange };
+    const isContextualLine = createContextualLineTest(source, options);
+    return { decorations: import_view.Decoration.set(decorations, true), countsByLine, sections, isContextualLine };
   }
   replaceEditorHeadingDecoration(view, decorations, section) {
     const line = view.state.doc.line(section.line + 1);
@@ -1436,35 +1456,6 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
       }).range(line.to)],
       sort: true
     });
-  }
-  canUseDeltaHeadingCountUpdate(oldText, newText) {
-    const changedText = oldText + newText;
-    if (/[\r\n]/.test(changedText)) {
-      return false;
-    }
-    if (/[#*_~=`>[\]()!|｜《》﹅﹆・%]/.test(changedText)) {
-      return false;
-    }
-    return true;
-  }
-  shouldRebuildAllHeadingDecorations(update) {
-    let shouldRebuild = false;
-    let changeCount = 0;
-    update.changes.iterChangedRanges((fromA, _toA, fromB, toB) => {
-      changeCount += 1;
-      if (changeCount > 1) {
-        shouldRebuild = true;
-        return;
-      }
-      if (shouldRebuild) {
-        return;
-      }
-      const changedText = update.view.state.doc.sliceString(fromB, toB);
-      const line = update.view.state.doc.lineAt(fromB);
-      const oldLine = update.startState.doc.lineAt(fromA);
-      shouldRebuild = this.settings.excludeCalloutsFromCount && (/^[ \t]*>/.test(oldLine.text) || /^[ \t]*>/.test(line.text)) || /^\s{0,3}#{1,6}\s/.test(oldLine.text) || /^#{1,6}\s/.test(line.text) || /\n\s{0,3}#{1,6}\s/.test(changedText) || /^[=-]+$/.test(oldLine.text.trim()) || /^[=-]+$/.test(line.text.trim());
-    });
-    return shouldRebuild;
   }
   async decorateReadingView(element, context) {
     var _a;
@@ -1692,7 +1683,14 @@ function insertEmphasis(editor, format, emphasisMark) {
 function removeMarkupFromSelection(editor, enableKakuyomuEmphasis) {
   const selection = editor.getSelection();
   if (selection.length === 0) return;
-  editor.replaceSelection(removeNovelMarkup(selection, enableKakuyomuEmphasis));
+  const from = editor.getCursor("from");
+  const to = editor.getCursor("to");
+  editor.replaceSelection(removeSelectedNovelMarkup(
+    editor.getLine(from.line).slice(0, from.ch),
+    selection,
+    editor.getLine(to.line).slice(to.ch),
+    enableKakuyomuEmphasis
+  ));
 }
 function copyHeadingSection(editor, includeHeading) {
   const source = editor.getValue();
