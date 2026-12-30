@@ -3,8 +3,10 @@ import { syntaxTree } from "@codemirror/language";
 import { RangeSetBuilder } from "@codemirror/state";
 import { Editor, MarkdownPostProcessorContext, MarkdownView, Notice, Plugin, TFile } from "obsidian";
 import {
+  countLineDelta,
   CountOptions,
   countNovelCharacters,
+  findMultilineCommentRange,
   formatCount,
   getHeadingAncestorsFromHeadings,
   getHeadingSectionRangeAtOffset,
@@ -293,6 +295,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
       decorations: DecorationSet;
       private countsByLine = new Map<number, number>();
       private sections: HeadingSection[] = [];
+      private commentRange: { from: number; to: number } | null = null;
       private view: EditorView;
       private pendingFullRebuild = false;
       private pendingDeltas = new Map<number, number>();
@@ -318,14 +321,21 @@ export default class JapaneseNovelToolPlugin extends Plugin {
                 return;
               }
 
-              const delta = plugin.countTextDelta(oldText, newText);
+              // デルタ更新パスでは行の増減も見出しの変化もないため、
+              // 前回フル構築時のセクション一覧とコメントの範囲をそのまま使える
+              const newLine = update.view.state.doc.lineAt(fromB);
+              const targetLine = newLine.number - 1;
+              const delta = this.needsContext(targetLine)
+                ? null
+                : countLineDelta(update.startState.doc.lineAt(fromA).text, newLine.text, plugin.getCountOptions());
+              if (delta === null) {
+                this.pendingFullRebuild = true;
+                return;
+              }
               if (delta === 0) {
                 return;
               }
 
-              // デルタ更新パスでは行の増減も見出しの変化もないため、
-              // 前回フル構築時のセクション一覧から祖先見出しを引ける
-              const targetLine = update.view.state.doc.lineAt(fromB).number - 1;
               const headings = getHeadingAncestorsFromHeadings(this.sections, targetLine);
               for (const heading of headings) {
                 this.pendingDeltas.set(heading.line, (this.pendingDeltas.get(heading.line) ?? 0) + delta);
@@ -338,6 +348,12 @@ export default class JapaneseNovelToolPlugin extends Plugin {
 
       destroy(): void {
         this.clearPending();
+      }
+
+      /** 見出しの行（下線形式を含む）と、複数行コメントの中かもしれない行 */
+      private needsContext(line: number): boolean {
+        return this.sections.some((section) => section.line === line)
+          || (this.commentRange !== null && line >= this.commentRange.from && line <= this.commentRange.to);
       }
 
       private scheduleFlush(): void {
@@ -381,6 +397,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
         this.decorations = result.decorations;
         this.countsByLine = result.countsByLine;
         this.sections = result.sections;
+        this.commentRange = result.commentRange;
       }
 
       private clearPending(): void {
@@ -579,12 +596,14 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     decorations: DecorationSet;
     countsByLine: Map<number, number>;
     sections: HeadingSection[];
+    commentRange: { from: number; to: number } | null;
   } {
     if (!this.settings.showHeadingCounts) {
-      return { decorations: Decoration.none, countsByLine: new Map(), sections: [] };
+      return { decorations: Decoration.none, countsByLine: new Map(), sections: [], commentRange: null };
     }
 
-    const sections = getHeadingSections(view.state.doc.toString(), this.getCountOptions());
+    const source = view.state.doc.toString();
+    const sections = getHeadingSections(source, this.getCountOptions());
     const countsByLine = new Map<number, number>();
     const decorations = sections.map((section) => {
       countsByLine.set(section.line, section.count);
@@ -594,7 +613,8 @@ export default class JapaneseNovelToolPlugin extends Plugin {
         side: 1
       }).range(line.to);
     });
-    return { decorations: Decoration.set(decorations, true), countsByLine, sections };
+    const commentRange = this.settings.excludeCommentsFromCount ? findMultilineCommentRange(source) : null;
+    return { decorations: Decoration.set(decorations, true), countsByLine, sections, commentRange };
   }
 
   private replaceEditorHeadingDecoration(
@@ -613,17 +633,13 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     });
   }
 
-  private countTextDelta(oldText: string, newText: string): number {
-    return countNovelCharacters(newText, this.getCountOptions()) - countNovelCharacters(oldText, this.getCountOptions());
-  }
-
   private canUseDeltaHeadingCountUpdate(oldText: string, newText: string): boolean {
     const changedText = oldText + newText;
     if (/[\r\n]/.test(changedText)) {
       return false;
     }
 
-    if (/[#*_~=`>[\]()!|｜《》﹅﹆・]/.test(changedText)) {
+    if (/[#*_~=`>[\]()!|｜《》﹅﹆・%]/.test(changedText)) {
       return false;
     }
 

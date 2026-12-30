@@ -8,7 +8,10 @@ export type NovelToken =
 export const NOVEL_RUBY_REGEXP = /(?<base>[一-龠々仝〆〇ヶ]+|\|[^|｜《》\r\n\u2028\u2029]+|｜[^|｜《》]+)《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
 // 傍点の中では、対になった単独の《…》は本文。改行や次の《《はまたがない。
 export const KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>(?:[^《》\r\n\u2028\u2029]|《[^《》\r\n\u2028\u2029]*》)*)》》/gm;
-const NOVEL_MARKUP_REGEXP = new RegExp(KAKUYOMU_EMPHASIS_REGEXP.source + "|" + NOVEL_RUBY_REGEXP.source, "gm");
+// [[リンク先|表示名]] の区切りをルビの半角パイプと取り違えないよう、区切りまでを読み飛ばす。
+const LINK_TARGET_PATTERN = "\\[\\[[^\\[\\]|\\r\\n]*\\|(?=[^\\[\\]\\r\\n]*\\]\\])";
+const RUBY_SCAN_REGEXP = new RegExp(LINK_TARGET_PATTERN + "|" + NOVEL_RUBY_REGEXP.source, "gm");
+const NOVEL_MARKUP_REGEXP = new RegExp(KAKUYOMU_EMPHASIS_REGEXP.source + "|" + RUBY_SCAN_REGEXP.source, "gm");
 
 type MarkupMatch = { from: number; to: number } & (
   | { type: "emphasis"; text: string }
@@ -19,7 +22,7 @@ type MarkupMatch = { from: number; to: number } & (
 export function* scanNovelMarkup(input: string, enableKakuyomuEmphasis: boolean): IterableIterator<MarkupMatch> {
   if (!input.includes("《")) return;
 
-  const pattern = new RegExp(enableKakuyomuEmphasis ? NOVEL_MARKUP_REGEXP : NOVEL_RUBY_REGEXP);
+  const pattern = new RegExp(enableKakuyomuEmphasis ? NOVEL_MARKUP_REGEXP : RUBY_SCAN_REGEXP);
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(input)) !== null) {
     const { body, base, ruby } = match.groups!;
@@ -27,7 +30,7 @@ export function* scanNovelMarkup(input: string, enableKakuyomuEmphasis: boolean)
     const to = pattern.lastIndex;
     if (body !== undefined) {
       yield { type: "emphasis", from, to, text: body };
-    } else {
+    } else if (base !== undefined) {
       const prefixLength = base.startsWith("|") || base.startsWith("｜") ? 1 : 0;
       yield { type: "ruby", from, to, base: base.slice(prefixLength), ruby, prefixLength };
     }

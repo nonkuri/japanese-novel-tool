@@ -198,3 +198,25 @@ test("入力途中の傍点や改行をまたぐ読みをルビにしない", ()
     assert.equal(removeNovelMarkup(source, true), source);
   }
 });
+
+test("リンクの表示名の区切りをルビの半角パイプと誤認しない", () => {
+  const moon = (source) => livePreview(source).filter(([kind]) => kind === "ruby" || kind === "rt");
+  for (const link of ["[[人物/花子|花子]]", "[[人物/花子\\|花子]]", "![[a.png|100]]"]) {
+    const source = `${link}と月《つき》`;
+    assert.deepEqual(moon(source), [["ruby", "月《つき》"], ["rt", "つき"]], source);
+    for (const enabled of [true, false]) {
+      assert.equal(removeNovelMarkup(source, enabled), `${link}と月`);
+    }
+  }
+});
+
+test("表示名の中のルビを除去してもリンクの区切りを残す", () => {
+  assert.equal(removeNovelMarkup("[[人物/花子|花子《はなこ》]]", true), "[[人物/花子|花子]]");
+  assert.equal(removeNovelMarkup("[[人物/花子|《《花子》》]]", true), "[[人物/花子|花子]]");
+});
+
+test("リンクの外の半角パイプは従来どおりルビの範囲を示す", () => {
+  assert.equal(removeNovelMarkup("|はな子《はなこ》", true), "はな子");
+  assert.equal(removeNovelMarkup("|[[花子]]《はなこ》", true), "[[花子]]");
+  assert.equal(removeNovelMarkup("[[閉じていない|はな子《はなこ》", true), "[[閉じていないはな子");
+});

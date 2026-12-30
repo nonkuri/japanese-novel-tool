@@ -34,10 +34,12 @@ var import_obsidian4 = require("obsidian");
 // src/parser.ts
 var NOVEL_RUBY_REGEXP = /(?<base>[一-龠々仝〆〇ヶ]+|\|[^|｜《》\r\n\u2028\u2029]+|｜[^|｜《》]+)《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
 var KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>(?:[^《》\r\n\u2028\u2029]|《[^《》\r\n\u2028\u2029]*》)*)》》/gm;
-var NOVEL_MARKUP_REGEXP = new RegExp(KAKUYOMU_EMPHASIS_REGEXP.source + "|" + NOVEL_RUBY_REGEXP.source, "gm");
+var LINK_TARGET_PATTERN = "\\[\\[[^\\[\\]|\\r\\n]*\\|(?=[^\\[\\]\\r\\n]*\\]\\])";
+var RUBY_SCAN_REGEXP = new RegExp(LINK_TARGET_PATTERN + "|" + NOVEL_RUBY_REGEXP.source, "gm");
+var NOVEL_MARKUP_REGEXP = new RegExp(KAKUYOMU_EMPHASIS_REGEXP.source + "|" + RUBY_SCAN_REGEXP.source, "gm");
 function* scanNovelMarkup(input, enableKakuyomuEmphasis) {
   if (!input.includes("\u300A")) return;
-  const pattern = new RegExp(enableKakuyomuEmphasis ? NOVEL_MARKUP_REGEXP : NOVEL_RUBY_REGEXP);
+  const pattern = new RegExp(enableKakuyomuEmphasis ? NOVEL_MARKUP_REGEXP : RUBY_SCAN_REGEXP);
   let match;
   while ((match = pattern.exec(input)) !== null) {
     const { body, base, ruby } = match.groups;
@@ -45,7 +47,7 @@ function* scanNovelMarkup(input, enableKakuyomuEmphasis) {
     const to = pattern.lastIndex;
     if (body !== void 0) {
       yield { type: "emphasis", from, to, text: body };
-    } else {
+    } else if (base !== void 0) {
       const prefixLength = base.startsWith("|") || base.startsWith("\uFF5C") ? 1 : 0;
       yield { type: "ruby", from, to, base: base.slice(prefixLength), ruby, prefixLength };
     }
@@ -142,6 +144,52 @@ function prepareTextForCount(source, options, startsAtTop = false) {
     text = text.replace(NEWLINE_PATTERN, "");
   }
   return text;
+}
+function countLineDelta(oldLine, newLine, options) {
+  const lines = [oldLine, newLine];
+  if (lines.some((line) => line.trim() === "")) {
+    return null;
+  }
+  if (BLOCKQUOTE_PATTERN.test(oldLine) !== BLOCKQUOTE_PATTERN.test(newLine)) {
+    return null;
+  }
+  if (options.excludeComments && countCommentMarkers(oldLine) !== countCommentMarkers(newLine)) {
+    return null;
+  }
+  if (options.excludeMarkdownControls && lines.some((line) => /^\s*(?:[-*+]|\d+\.)\s*$/.test(line))) {
+    return null;
+  }
+  if (lines.some((line) => FENCE_PATTERN.test(line) || line.includes("```"))) {
+    return null;
+  }
+  const counts = [];
+  for (const line of lines) {
+    const text = prepareTextForCount(`
+${line}
+`, options);
+    if (options.excludeRuby && /[《》]/.test(text) || options.excludeMarkdownControls && /[[\]`]/.test(text)) {
+      return null;
+    }
+    counts.push(text.length);
+  }
+  return counts[1] - counts[0];
+}
+function countCommentMarkers(line) {
+  return line.split("%%").length - 1;
+}
+function findMultilineCommentRange(source) {
+  if (!source.includes("%%")) {
+    return null;
+  }
+  let from = -1;
+  let to = -1;
+  splitLines(source).forEach((line, index) => {
+    const markers = countCommentMarkers(line);
+    if (markers === 0) return;
+    if (from < 0 && markers % 2 === 1) from = index;
+    to = index;
+  });
+  return from < 0 ? null : { from, to };
 }
 function getHeadingSections(source, options) {
   const lines = splitLines(source);
@@ -1116,6 +1164,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
       constructor(view) {
         this.countsByLine = /* @__PURE__ */ new Map();
         this.sections = [];
+        this.commentRange = null;
         this.pendingFullRebuild = false;
         this.pendingDeltas = /* @__PURE__ */ new Map();
         this.timer = null;
@@ -1137,11 +1186,16 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
                 this.pendingFullRebuild = true;
                 return;
               }
-              const delta = plugin.countTextDelta(oldText, newText);
+              const newLine = update.view.state.doc.lineAt(fromB);
+              const targetLine = newLine.number - 1;
+              const delta = this.needsContext(targetLine) ? null : countLineDelta(update.startState.doc.lineAt(fromA).text, newLine.text, plugin.getCountOptions());
+              if (delta === null) {
+                this.pendingFullRebuild = true;
+                return;
+              }
               if (delta === 0) {
                 return;
               }
-              const targetLine = update.view.state.doc.lineAt(fromB).number - 1;
               const headings = getHeadingAncestorsFromHeadings(this.sections, targetLine);
               for (const heading of headings) {
                 this.pendingDeltas.set(heading.line, ((_a = this.pendingDeltas.get(heading.line)) != null ? _a : 0) + delta);
@@ -1153,6 +1207,10 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
       }
       destroy() {
         this.clearPending();
+      }
+      /** 見出しの行（下線形式を含む）と、複数行コメントの中かもしれない行 */
+      needsContext(line) {
+        return this.sections.some((section) => section.line === line) || this.commentRange !== null && line >= this.commentRange.from && line <= this.commentRange.to;
       }
       scheduleFlush() {
         if (this.timer !== null) {
@@ -1191,6 +1249,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
         this.decorations = result.decorations;
         this.countsByLine = result.countsByLine;
         this.sections = result.sections;
+        this.commentRange = result.commentRange;
       }
       clearPending() {
         if (this.timer !== null) {
@@ -1351,9 +1410,10 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
   }
   buildEditorDecorationsWithCounts(view) {
     if (!this.settings.showHeadingCounts) {
-      return { decorations: import_view.Decoration.none, countsByLine: /* @__PURE__ */ new Map(), sections: [] };
+      return { decorations: import_view.Decoration.none, countsByLine: /* @__PURE__ */ new Map(), sections: [], commentRange: null };
     }
-    const sections = getHeadingSections(view.state.doc.toString(), this.getCountOptions());
+    const source = view.state.doc.toString();
+    const sections = getHeadingSections(source, this.getCountOptions());
     const countsByLine = /* @__PURE__ */ new Map();
     const decorations = sections.map((section) => {
       countsByLine.set(section.line, section.count);
@@ -1363,7 +1423,8 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
         side: 1
       }).range(line.to);
     });
-    return { decorations: import_view.Decoration.set(decorations, true), countsByLine, sections };
+    const commentRange = this.settings.excludeCommentsFromCount ? findMultilineCommentRange(source) : null;
+    return { decorations: import_view.Decoration.set(decorations, true), countsByLine, sections, commentRange };
   }
   replaceEditorHeadingDecoration(view, decorations, section) {
     const line = view.state.doc.line(section.line + 1);
@@ -1376,15 +1437,12 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
       sort: true
     });
   }
-  countTextDelta(oldText, newText) {
-    return countNovelCharacters(newText, this.getCountOptions()) - countNovelCharacters(oldText, this.getCountOptions());
-  }
   canUseDeltaHeadingCountUpdate(oldText, newText) {
     const changedText = oldText + newText;
     if (/[\r\n]/.test(changedText)) {
       return false;
     }
-    if (/[#*_~=`>[\]()!|｜《》﹅﹆・]/.test(changedText)) {
+    if (/[#*_~=`>[\]()!|｜《》﹅﹆・%]/.test(changedText)) {
       return false;
     }
     return true;

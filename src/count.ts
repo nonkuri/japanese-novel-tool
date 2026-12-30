@@ -89,6 +89,68 @@ export function prepareTextForCount(source: string, options: CountOptions, start
   return text;
 }
 
+/**
+ * 1行の編集による文字数の増減を返す。ルビ・リンク・行内コメントの中の編集も正しく数えるため、
+ * 変更した文字ではなく行全体を数え直して差を取る。前後の行を見ないと決まらないときは null。
+ */
+export function countLineDelta(oldLine: string, newLine: string, options: CountOptions): number | null {
+  const lines = [oldLine, newLine];
+  // 空行に文字が入ると、次の行が --- なら見出しになり、直前が Callout なら除外の範囲も変わる
+  if (lines.some((line) => line.trim() === "")) {
+    return null;
+  }
+  // 引用でなくなった行は、次の行が --- だと見出しになる
+  if (BLOCKQUOTE_PATTERN.test(oldLine) !== BLOCKQUOTE_PATTERN.test(newLine)) {
+    return null;
+  }
+  // %% の数が変わると、別の行の %% との対応も変わる
+  if (options.excludeComments && countCommentMarkers(oldLine) !== countCommentMarkers(newLine)) {
+    return null;
+  }
+  // 記号だけの箇条書きは、除外するときに次の行の先頭の空白まで含めて取り除かれる
+  if (options.excludeMarkdownControls && lines.some((line) => /^\s*(?:[-*+]|\d+\.)\s*$/.test(line))) {
+    return null;
+  }
+  // コードブロックの囲みが変わると、後続の見出しの判定も変わる
+  if (lines.some((line) => FENCE_PATTERN.test(line) || line.includes("```"))) {
+    return null;
+  }
+
+  const counts: number[] = [];
+  for (const line of lines) {
+    const text = prepareTextForCount(`\n${line}\n`, options);
+    // 記号が残っていれば、複数行にまたがる記法の一部かもしれない
+    if ((options.excludeRuby && /[《》]/.test(text)) || (options.excludeMarkdownControls && /[[\]`]/.test(text))) {
+      return null;
+    }
+    counts.push(text.length);
+  }
+  return counts[1] - counts[0];
+}
+
+function countCommentMarkers(line: string): number {
+  return line.split("%%").length - 1;
+}
+
+/**
+ * 複数行コメントが含まれうる行の範囲（両端を含む）を返す。%% が奇数個の行で開閉するとみなす。
+ * セクションごとに数えると対応が変わりうるため、個々のコメントではなく全体を広めに取る。
+ */
+export function findMultilineCommentRange(source: string): { from: number; to: number } | null {
+  if (!source.includes("%%")) {
+    return null;
+  }
+  let from = -1;
+  let to = -1;
+  splitLines(source).forEach((line, index) => {
+    const markers = countCommentMarkers(line);
+    if (markers === 0) return;
+    if (from < 0 && markers % 2 === 1) from = index;
+    to = index;
+  });
+  return from < 0 ? null : { from, to };
+}
+
 export function getHeadingSections(source: string, options: CountOptions): HeadingSection[] {
   const lines = splitLines(source);
   const headings = findHeadings(lines);
