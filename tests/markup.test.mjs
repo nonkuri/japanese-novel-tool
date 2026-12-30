@@ -275,3 +275,52 @@ test("リンク先を保護しながら選択した表示名と本文のルビ�
       "[月《つき》]]\n星と[[人物|花子]");
   }
 });
+
+test("Markdown形式のノートリンクでは表示名と本文だけからルビ・傍点を除去する", () => {
+  for (const enabled of [true, false]) {
+    assert.equal(removeNovelMarkup("[月《つき》](月《つき》.md)", enabled), "[月](月《つき》.md)");
+    assert.equal(removeNovelMarkup("[月《つき》](月《つき》.md)[[星《ほし》|星《ほし》]]と空《そら》", enabled),
+      "[月](月《つき》.md)[[星《ほし》|星]]と空");
+    assert.equal(removeNovelMarkup('[月《つき》](<資料/月《つき》.md> "夜《よる》")', enabled),
+      '[月](<資料/月《つき》.md> "夜")');
+    assert.equal(removeNovelMarkup("[月](月《つき》.md)[星](星《ほし》.md)", enabled),
+      "[月](月《つき》.md)[星](星《ほし》.md)");
+    assert.equal(removeSelectedNovelMarkup("[[人物/", "花子|花子《はなこ》]]\n[月《つき》](月《つき》", ".md)", enabled),
+      "花子|花子]]\n[月](月《つき》");
+  }
+  assert.equal(removeNovelMarkup("[《《星》》](../《《星》》.MD#夜《よる》)", true), "[星](../《《星》》.MD#夜《よる》)");
+});
+
+test("Markdown形式のノートリンクを途中から選択してもリンク先を保つ", () => {
+  for (const path of ["月《つき》.md", "人物/花子《はなこ》.md#見出し", "資料(旧)/月《つき》.md", "月\\(資料\\)《つき》.md"]) {
+    const source = "[月《つき》](" + path + ")と星《ほし》";
+    for (let from = 0; from < source.length; from++) {
+      for (let to = from + 1; to <= source.length; to++) {
+        const before = source.slice(0, from);
+        const selected = source.slice(from, to);
+        const after = source.slice(to);
+        for (const enabled of [true, false]) {
+          const result = before + removeSelectedNovelMarkup(before, selected, after, enabled) + after;
+          assert.ok(result.includes("](" + path + ")"), before + "«" + selected + "»" + after + " → " + result);
+        }
+      }
+    }
+  }
+});
+
+test("外部URL・画像・ノート以外のファイル・複数行・未完のリンクでは従来の除去動作を保つ", () => {
+  for (const source of [
+    "[月](https://example.com/月《つき》.md)",
+    "[月](<https://example.com/月《つき》.md>)",
+    "[月](//example.com/月《つき》.md)",
+    "![月](月《つき》.md)",
+    "[月](月《つき》.pdf)",
+    "[月](月《つき》.pdf#参照.md)",
+    "[月](\n月《つき》.md)",
+    "[月][参照]\n[参照]: 月《つき》.md",
+    "[月](月《つき》.md",
+    "\\[月](月《つき》.md)"
+  ]) {
+    assert.equal(removeNovelMarkup(source, true), source.replace("《つき》", ""), source);
+  }
+});

@@ -89,12 +89,54 @@ export function stripNovelMarkup(input: string, enableKakuyomuEmphasis: boolean,
   return result + input.slice(start);
 }
 
-/** リンク先と区切りの位置を、選択範囲の先頭を基準に返す。 */
+/** 同じ行の Markdown リンクの閉じ括弧を探す。ファイル名中の括弧やエスケープは読み飛ばす。 */
+function markdownDestinationEnd(source: string, start: number): number {
+  let depth = 1;
+  for (let i = start; i < source.length; i++) {
+    const char = source[i];
+    if (char === "\n" || char === "\r") break;
+    if (char === "\\" && /[()\\]/.test(source[i + 1])) {
+      i++;
+    } else if (char === "(") {
+      depth++;
+    } else if (char === ")") {
+      if (--depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** リンク先だけを保護し、後ろのタイトルは表示名と同じように扱う。 */
+function notePathLength(destination: string): number {
+  const raw = destination.replace(/[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\))[ \t]*$/, "");
+  const path = raw.trim().replace(/^<([^<>]+)>$/, "$1");
+  // URL のスキーム・プロトコル相対 URL を除き、見出しやクエリより前の拡張子を見る。
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path)) return 0;
+  return /^[^?#<>]+\.md(?:[?#][^<>]*)?$/i.test(path) ? raw.length : 0;
+}
+
+/** ウィキリンクと Markdown 形式のノートリンクの保護範囲を、選択範囲の先頭を基準に出現順で返す。 */
 function* linkTargets(source: string, offset: number): LinkTargets {
-  const pattern = /\[\[[^\[\]|\r\n]*(?:\|(?=[^\[\]\r\n]*\]\])|\]\])/g;
+  const wiki = /\[\[[^\[\]|\r\n]*(?:\|(?=[^\[\]\r\n]*\]\])|\]\])/;
+  const markdown = /\[(?:\\[^\r\n]|[^\[\]\\\r\n])*\]\(/;
+  const pattern = new RegExp(wiki.source + "|" + markdown.source, "g");
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(source)) !== null) {
-    yield { from: match.index - offset, to: pattern.lastIndex - offset };
+    if (match[0].startsWith("[[")) {
+      yield { from: match.index - offset, to: pattern.lastIndex - offset };
+      continue;
+    }
+
+    // 画像やエスケープされた [ は対象外。表示名は選択範囲のルビ除去に残す。
+    const previous = source[match.index - 1];
+    if (previous === "!" || previous === "\\") continue;
+    const start = pattern.lastIndex;
+    const end = markdownDestinationEnd(source, start);
+    if (end < 0) continue;
+    const length = notePathLength(source.slice(start, end));
+    if (!length) continue;
+    yield { from: start - offset, to: start + length - offset };
+    pattern.lastIndex = end + 1;
   }
 }
 
@@ -102,7 +144,7 @@ export function removeNovelMarkup(input: string, enableKakuyomuEmphasis: boolean
   return removeSelectedNovelMarkup("", input, "", enableKakuyomuEmphasis);
 }
 
-/** 選択の端が [[ や ]] の間でもリンク先を判定できるよう、両端の行を補ってから解析する。 */
+/** リンクの途中だけが選択された場合も、両端の行を補ってリンク先を判定する。 */
 export function removeSelectedNovelMarkup(
   before: string,
   selection: string,
@@ -111,7 +153,7 @@ export function removeSelectedNovelMarkup(
 ): string {
   if (!selection.includes("《")) return selection;
   const source = before + selection + after;
-  const targets = source.includes("[[") ? linkTargets(source, before.length) : undefined;
+  const targets = (source.includes("[[") || source.includes("](")) ? linkTargets(source, before.length) : undefined;
   return stripNovelMarkup(selection, enableKakuyomuEmphasis, targets);
 }
 

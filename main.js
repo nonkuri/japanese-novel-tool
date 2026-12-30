@@ -95,17 +95,52 @@ function stripNovelMarkup(input, enableKakuyomuEmphasis, targets) {
   }
   return result + input.slice(start);
 }
+function markdownDestinationEnd(source, start) {
+  let depth = 1;
+  for (let i = start; i < source.length; i++) {
+    const char = source[i];
+    if (char === "\n" || char === "\r") break;
+    if (char === "\\" && /[()\\]/.test(source[i + 1])) {
+      i++;
+    } else if (char === "(") {
+      depth++;
+    } else if (char === ")") {
+      if (--depth === 0) return i;
+    }
+  }
+  return -1;
+}
+function notePathLength(destination) {
+  const raw = destination.replace(/[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\))[ \t]*$/, "");
+  const path = raw.trim().replace(/^<([^<>]+)>$/, "$1");
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path)) return 0;
+  return /^[^?#<>]+\.md(?:[?#][^<>]*)?$/i.test(path) ? raw.length : 0;
+}
 function* linkTargets(source, offset) {
-  const pattern = /\[\[[^\[\]|\r\n]*(?:\|(?=[^\[\]\r\n]*\]\])|\]\])/g;
+  const wiki = /\[\[[^\[\]|\r\n]*(?:\|(?=[^\[\]\r\n]*\]\])|\]\])/;
+  const markdown = /\[(?:\\[^\r\n]|[^\[\]\\\r\n])*\]\(/;
+  const pattern = new RegExp(wiki.source + "|" + markdown.source, "g");
   let match;
   while ((match = pattern.exec(source)) !== null) {
-    yield { from: match.index - offset, to: pattern.lastIndex - offset };
+    if (match[0].startsWith("[[")) {
+      yield { from: match.index - offset, to: pattern.lastIndex - offset };
+      continue;
+    }
+    const previous = source[match.index - 1];
+    if (previous === "!" || previous === "\\") continue;
+    const start = pattern.lastIndex;
+    const end = markdownDestinationEnd(source, start);
+    if (end < 0) continue;
+    const length = notePathLength(source.slice(start, end));
+    if (!length) continue;
+    yield { from: start - offset, to: start + length - offset };
+    pattern.lastIndex = end + 1;
   }
 }
 function removeSelectedNovelMarkup(before, selection, after, enableKakuyomuEmphasis) {
   if (!selection.includes("\u300A")) return selection;
   const source = before + selection + after;
-  const targets = source.includes("[[") ? linkTargets(source, before.length) : void 0;
+  const targets = source.includes("[[") || source.includes("](") ? linkTargets(source, before.length) : void 0;
   return stripNovelMarkup(selection, enableKakuyomuEmphasis, targets);
 }
 function isEmphasisAnnotation(annotation) {

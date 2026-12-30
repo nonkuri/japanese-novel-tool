@@ -78,9 +78,14 @@ when markup is excluded.
 | --- | --- |
 | `Insert ruby` | Wraps the selection as `｜selection《》`. With no selection, inserts `｜《》`. |
 | `Insert emphasis marks` | Adds emphasis markup to the selection, in the format chosen in the settings. |
-| `Remove ruby and emphasis marks from selection` | Strips ruby and emphasis markup from the selection, preserving the base text and internal link targets. |
+| `Remove ruby and emphasis marks from selection` | Strips ruby and emphasis markup from the selection, keeping the base text. |
 | `Copy current section (with heading)` | Copies the heading section the cursor is in, including the heading line, to the clipboard. Nested sub-sections are included. |
 | `Copy current section (without heading)` | The same, but excludes the heading line itself. |
+
+The removal command preserves wiki link targets and paths to local `.md` notes in
+single-line Markdown links, even when only part of the link is selected. For example,
+`[月《つき》](月《つき》.md)` becomes `[月](月《つき》.md)`. This protection for
+Markdown links excludes external URLs, images, multiline links, and reference links.
 
 In a file with no headings, both copy commands copy the whole document. If the file
 has headings but the cursor sits before the first one, the text from the beginning
@@ -287,9 +292,13 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 | ----------------------------------------------- | ----------------------------------------- |
 | `Insert ruby`                                   | 選択範囲を `｜選択範囲《》` で囲みます。未選択時は `｜《》` を挿入します。 |
 | `Insert emphasis marks`                         | 設定した形式で選択範囲に傍点記法を挿入します。                   |
-| `Remove ruby and emphasis marks from selection` | 選択範囲のルビ・傍点を取り除きます。内部リンクのリンク先は保持し、表示名の記法は取り除きます。              |
+| `Remove ruby and emphasis marks from selection` | 選択範囲の本文を残して、ルビ・傍点の記法を取り除きます。              |
 | `Copy current section (with heading)`           | カーソルが属する見出しセクションを、見出し行を含めてクリップボードにコピーします。配下の小見出しも含みます。 |
 | `Copy current section (without heading)`        | 同上ですが、カーソルが属する見出し行だけを除いてコピーします。配下の小見出しは含みます。 |
+
+ルビ・傍点の除去では、ウィキリンクと1行の Markdown 形式の内部リンク（`[表示名](ファイル名.md)`）で、リンク先を保持します。リンクの一部だけを選択した場合も同じです。
+
+たとえば `[月《つき》](月《つき》.md)` 全体を選択して除去すると、表示名のルビだけが外れ、`[月](月《つき》.md)` になります。Markdown形式の外部URL、画像、複数行リンク、参照形式のリンクは保護の対象外です。
 
 見出しセクションのコピーは、カーソル位置に応じて対象が変わります。
 
@@ -447,7 +456,8 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 - ノート先頭のフロントマター（プロパティ）の最後の行が見出しとして扱われ、見出し横の文字数やセクションのコピー範囲がずれる不具合を修正
 - 「フロントマターを数えない」設定を追加（既定はオン）。フロントマターのあるノートでは、ステータスバーの文字数がこれまでより少なくなります
 - テキストを選択・解除しても、編集するかノートを切り替えるまでステータスバーの文字数が変わらない不具合を修正
-- `[[人物/花子|花子]]と月《つき》` のように、表示名を付けたリンクとルビが同じ行にあると、ライブプレビューでルビが余分な範囲に付く不具合を修正。同じ行でルビと傍点の除去を行うと、リンクの一部だけを選択した場合も含めてリンクの `|` が消える不具合と、文字数のずれも修正。表示名がない内部リンクでもリンク先を保持します
+- `[[人物/花子|花子]]と月《つき》` のように、表示名を付けたリンクとルビが同じ行にあると、ライブプレビューでルビが余分な範囲に付く不具合を修正。同じ行でルビと傍点の除去を行うと、リンクの一部だけを選択した場合も含めてリンクの `|` が消える不具合と、文字数のずれも修正。表示名がないウィキリンクでもリンク先を保持します
+- ルビ・傍点の除去時に、1行の Markdown 形式の内部リンクで `.md` ファイル名に含まれるルビ・傍点記法まで消える不具合を修正
 - ルビの読み・コメント・リンク先などを編集したときに、数えないはずの文字が見出し横の文字数に加算・減算される不具合を修正。Markdown制御文字を除外する場合の、傍点付きの番号や複数行リンクの集計も修正
 
 ### [0.1.12] - 2026-12-26
