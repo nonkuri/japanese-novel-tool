@@ -1,0 +1,216 @@
+import { HeadingCache, MarkdownView } from "obsidian";
+import type JapaneseNovelToolPlugin from "./main";
+import { stripNovelMarkup } from "./parser";
+
+/** 編集やファイルを開いた直後の自動スクロールで目次を出さないための猶予 (ms) */
+const AUTO_SCROLL_GRACE = 500;
+/** 目次の上でホイールを回しても、直前の本文スクロールの続きとみなす間隔 (ms) */
+const SCROLL_CONTINUATION = 300;
+
+/** 表示の先頭行が属する見出しの番号を返す。最初の見出しより前なら -1。 */
+export function findCurrentHeadingIndex(headingLines: readonly number[], topLine: number): number {
+  let current = -1;
+  for (let index = 0; index < headingLines.length && headingLines[index] <= topLine; index += 1) {
+    current = index;
+  }
+  return current;
+}
+
+/** 目次に表示する文字列。ルビはふりがなを省き、リンクや強調の記号を外す。 */
+export function formatHeadingLabel(heading: string, enableKakuyomuEmphasis: boolean): string {
+  return stripNovelMarkup(heading, enableKakuyomuEmphasis)
+    .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~|==|`)(.+?)\1/g, "$2")
+    .replace(/\*(.+?)\*/g, "$1")
+    .trim();
+}
+
+/** スクロール中だけ表示する目次。パネルは1つだけ作り、スクロールしたペインへ移動させる。 */
+export class FloatingToc {
+  private readonly panel: HTMLElement;
+  private view: MarkdownView | null = null;
+  private scroller: HTMLElement | null = null;
+  private headings: readonly HeadingCache[] | null = null;
+  private items: HTMLElement[] = [];
+  private currentIndex = -1;
+  private hideTimer: number | null = null;
+  private updateFrame: number | null = null;
+  private lastScrollAt = 0;
+  private ignoreScrollUntil = 0;
+  private pinned = false;
+  private readonly lastScrollTops = new WeakMap<HTMLElement, number>();
+
+  constructor(private readonly plugin: JapaneseNovelToolPlugin) {
+    this.panel = createDiv({ cls: "jnt-toc", attr: { role: "navigation" } });
+    // エディタのフォーカスとカーソル位置を保つ
+    this.panel.addEventListener("mousedown", (event) => event.preventDefault());
+    this.panel.addEventListener("click", (event) => this.handleClick(event));
+    this.panel.addEventListener("wheel", (event) => this.handleWheel(event), { passive: false });
+    // 静止したマウスの下に目次が現れただけでは固定せず、実際に動かしたときだけ消さずに残す
+    this.panel.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "touch" || Date.now() - this.lastScrollAt < SCROLL_CONTINUATION) return;
+      this.pinned = true;
+      this.clearHideTimer();
+    });
+    this.panel.addEventListener("pointerleave", () => {
+      if (!this.pinned) return;
+      this.pinned = false;
+      this.scheduleHide();
+    });
+  }
+
+  /** scroll はバブルしないため、ドキュメントのキャプチャ段階でまとめて受け取る。 */
+  readonly handleScroll = (event: Event): void => {
+    if (!this.plugin.settings.enableFloatingToc) return;
+    const scroller = event.target as HTMLElement;
+    const isEditor = scroller.classList?.contains("cm-scroller");
+    if (!isEditor && !scroller.classList?.contains("markdown-preview-view")) return;
+
+    // 横スクロールは無視する
+    const previousTop = this.lastScrollTops.get(scroller);
+    this.lastScrollTops.set(scroller, scroller.scrollTop);
+    if (previousTop === scroller.scrollTop) return;
+
+    // 表のセルや埋め込みノートなど、本文の内側にあるスクロール領域は対象外
+    const root = isEditor ? scroller.parentElement : scroller;
+    if (root?.parentElement?.closest(".cm-editor, .markdown-preview-view, .markdown-embed")) return;
+
+    const now = Date.now();
+    if (now < this.ignoreScrollUntil) return;
+    const view = this.findView(scroller);
+    if (!view) return;
+
+    this.lastScrollAt = now;
+    if (this.view !== view) this.hide();
+    this.view = view;
+    this.scroller = scroller;
+    this.scheduleHide();
+    if (this.updateFrame === null) {
+      this.updateFrame = window.requestAnimationFrame(() => {
+        this.updateFrame = null;
+        this.update();
+      });
+    }
+  };
+
+  /** 目次を消し、直後に起きる自動スクロール（入力への追従、開いたときの位置の復元）でも表示しない。 */
+  suppress(): void {
+    this.hide();
+    this.ignoreScrollUntil = Date.now() + AUTO_SCROLL_GRACE;
+  }
+
+  hide(): void {
+    this.clearHideTimer();
+    if (this.updateFrame !== null) {
+      window.cancelAnimationFrame(this.updateFrame);
+      this.updateFrame = null;
+    }
+    this.pinned = false;
+    this.panel.removeClass("is-visible");
+  }
+
+  destroy(): void {
+    this.hide();
+    this.panel.parentElement?.removeClass("jnt-toc-host");
+    this.panel.remove();
+    this.view = null;
+    this.scroller = null;
+  }
+
+  private findView(scroller: HTMLElement): MarkdownView | null {
+    for (const leaf of this.plugin.app.workspace.getLeavesOfType("markdown")) {
+      if (leaf.view instanceof MarkdownView && leaf.view.contentEl.contains(scroller)) return leaf.view;
+    }
+    return null;
+  }
+
+  private update(): void {
+    const view = this.view;
+    const file = view?.file;
+    if (!view || !file) return;
+
+    const headings = this.plugin.app.metadataCache.getFileCache(file)?.headings;
+    if (!headings || headings.length === 0) {
+      this.hide();
+      return;
+    }
+
+    const host = view.contentEl;
+    if (this.panel.parentElement !== host) {
+      this.panel.parentElement?.removeClass("jnt-toc-host");
+      host.addClass("jnt-toc-host");
+      host.appendChild(this.panel);
+    }
+    if (this.headings !== headings) this.render(headings);
+
+    this.panel.dataset.position = this.plugin.settings.floatingTocPosition;
+    // getScroll は行番号を小数で返す。見出しへ移動した直後の端数を吸収するため、少し先の行で判定する
+    const topLine = view.currentMode.getScroll() + 1;
+    this.setCurrent(findCurrentHeadingIndex(headings.map((heading) => heading.position.start.line), topLine));
+    this.panel.addClass("is-visible");
+  }
+
+  private render(headings: readonly HeadingCache[]): void {
+    const minLevel = Math.min(...headings.map((heading) => heading.level));
+    this.panel.empty();
+    this.headings = headings;
+    this.currentIndex = -1;
+    this.items = headings.map((heading, index) => {
+      const item = this.panel.createDiv({
+        cls: "jnt-toc-item",
+        text: formatHeadingLabel(heading.heading, this.plugin.settings.enableKakuyomuEmphasis),
+        attr: { "data-index": String(index) }
+      });
+      item.style.setProperty("--jnt-toc-depth", String(heading.level - minLevel));
+      return item;
+    });
+  }
+
+  private setCurrent(index: number): void {
+    if (index !== this.currentIndex) {
+      const previous = this.items[this.currentIndex];
+      previous?.removeClass("is-current");
+      previous?.removeAttribute("aria-current");
+      const current = this.items[index];
+      current?.addClass("is-current");
+      current?.setAttribute("aria-current", "true");
+      this.currentIndex = index;
+    }
+    // 目次を自分でスクロールして見ている間は動かさない
+    if (this.pinned) return;
+    const item = this.items[index];
+    this.panel.scrollTop = item
+      ? item.offsetTop - (this.panel.clientHeight - item.offsetHeight) / 2
+      : 0;
+  }
+
+  private handleClick(event: MouseEvent): void {
+    const item = (event.target as HTMLElement).closest<HTMLElement>(".jnt-toc-item");
+    const heading = this.headings?.[Number(item?.dataset.index)];
+    if (!item || !heading) return;
+    this.view?.currentMode.applyScroll(heading.position.start.line);
+  }
+
+  private handleWheel(event: WheelEvent): void {
+    if (this.pinned || !this.scroller || Date.now() - this.lastScrollAt >= SCROLL_CONTINUATION) return;
+    // 本文のスクロール中に目次がマウスの下へ現れても、本文のスクロールを途切れさせない
+    event.preventDefault();
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+      ? 20
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? this.scroller.clientHeight : 1;
+    this.scroller.scrollTop += event.deltaY * unit;
+  }
+
+  private scheduleHide(): void {
+    this.clearHideTimer();
+    if (this.pinned) return;
+    this.hideTimer = window.setTimeout(() => this.hide(), this.plugin.settings.floatingTocHideDelay * 1000);
+  }
+
+  private clearHideTimer(): void {
+    if (this.hideTimer === null) return;
+    window.clearTimeout(this.hideTimer);
+    this.hideTimer = null;
+  }
+}

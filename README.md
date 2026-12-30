@@ -15,6 +15,8 @@ prose is usually counted.
 - Commands to insert and remove ruby and emphasis markup
 - Copy the heading section under the cursor to the clipboard
 - Character counting tuned for Japanese prose, in the status bar and next to headings
+- Timestamps: type `@now`, `@td`, or `@tm` and pick a format
+- A floating table of contents that appears while you scroll
 - Highlighting of the pane you are editing in, so split views stay easy to tell apart
 
 ## Installation
@@ -83,6 +85,26 @@ In a file with no headings, both copy commands copy the whole document. If the f
 has headings but the cursor sits before the first one, the text from the beginning
 of the file up to that heading is copied.
 
+### Timestamps
+
+Type one of the following in the editor to open a list of formats. Choose one with
+the arrow keys and press Enter; Esc leaves the text as typed.
+
+| Input | Inserts |
+| --- | --- |
+| `@now` | The current date and time |
+| `@td` | Today's date |
+| `@tm` | The current time |
+
+The formats you picked most recently are listed first, separately for each input.
+
+### Floating table of contents
+
+While you scroll a note, its headings appear on top of the text with the current one
+marked, in both the editor and Reading view. The list disappears shortly after you
+stop scrolling. Move the mouse over it to keep it open, and click a heading to jump
+there; the cursor stays where it was. Scrolling caused by typing does not open it.
+
 ### Character count
 
 Characters are counted rather than words. The count is shown in the status bar, and
@@ -95,13 +117,16 @@ the per-heading count unchanged. Ordinary blockquotes are still counted.
 
 ## Settings
 
-The settings tab is grouped into five sections:
+The settings tab is grouped into seven sections:
 
 - **Indentation** — turn the indentation display on or off
 - **Visualization** — show marks for full-width spaces, tabs, and line breaks
 - **Ruby** — enable ruby and emphasis rendering, choose the Kakuyomu emphasis form,
   set the ruby size ratio, and pick the format and character used when inserting
   emphasis dots
+- **Timestamps** — turn the `@now` / `@td` / `@tm` suggestions on or off
+- **Floating table of contents** — turn it on or off, choose one of six positions,
+  and set how long it stays after scrolling stops
 - **Active pane** — outline the pane you are editing in, highlight the line the
   cursor is on, pick the accent color, and optionally limit all of this to split
   layouts
@@ -135,6 +160,8 @@ Obsidianで日本語小説を書くための補助プラグインです。
 - ルビと傍点の挿入コマンド
 - 見出しセクション単位のクリップボードコピー
 - 日本語小説向けの文字数カウント
+- `@now` などの入力による日時・日付・時刻の挿入
+- スクロール中だけ表示されるフローティング目次
 - 編集中のペインの強調（分割表示でどちらを編集しているかを見分けやすくする）
 
 ## インストール
@@ -212,6 +239,28 @@ Live Preview / Source modeでは、Obsidian標準の折り返し字下げによ�
 - ルビと傍点は同時には適用しません。`《《漢字《かんじ》》》` では、`漢字《かんじ》` 全体に傍点が付き、内側のルビ記法は文字として残ります。
 - 空の `《《》》` は行の編集中だけ表示します。既定の文字数カウントでは0文字として扱います。
 
+### タイムスタンプ
+
+エディタで次の文字を入力すると、形式の候補が表示されます。カーソルキーで選び、Enterで挿入します。Escで閉じると、入力した文字がそのまま残ります。
+
+| 入力 | 挿入される内容 | 形式の例 |
+| --- | --- | --- |
+| `@now` | 現在の日時 | `2026-12-31 14:05`、`2026年12月31日（木） 14:05`、`令和8年12月31日 14時05分` |
+| `@td` | 今日の日付 | `2026-12-31`、`2026年12月31日`、`12月31日`、`二〇二六年十二月三十一日` |
+| `@tm` | 現在の時刻 | `14:05`、`14:05:09`、`14時05分`、`午後2時05分` |
+
+- 最近選んだ形式ほど候補の上に並びます。順番は `@now`・`@td`・`@tm` ごとに記憶します。
+- 日本語の直後でも使えます。メールアドレスのように、半角英数字の直後にある `@` には反応しません。
+
+### フローティング目次
+
+ノートをスクロールしている間だけ、見出しの一覧を本文に重ねて表示し、現在位置の見出しを強調します。スクロールを止めると自動で消えます。Live Preview / Source mode / Reading viewのいずれでも使えます。
+
+- 目次の上でマウスを動かすと、離れるまで表示したままになります。
+- 見出しをクリックするとその位置へ移動します。カーソルの位置は変わりません。
+- 文字の入力に伴う自動スクロールでは表示しません。
+- 見出しのないノートでは表示しません。
+
 ## コマンド
 
 Obsidianのコマンドパレットから次のコマンドを使えます。
@@ -231,7 +280,7 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 
 ## 設定
 
-設定画面は次の5グループに分かれています。
+設定画面は次の7グループに分かれています。
 
 ### 字下げ
 
@@ -263,6 +312,20 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 ```markdown
 ｜重要《﹅﹅》
 ```
+
+### タイムスタンプ
+
+| 設定 | 既定値 | 説明 |
+| --- | --- | --- |
+| タイムスタンプの入力候補を表示 | オン | `@now`・`@td`・`@tm` の入力時に形式の候補を表示します。 |
+
+### フローティング目次
+
+| 設定 | 既定値 | 説明 |
+| --- | --- | --- |
+| スクロール中に目次を表示 | オン | スクロールしている間だけ目次を表示します。 |
+| 目次の表示場所 | 右上 | 右上・右中央・右下・左上・左中央・左下から選べます。 |
+| 目次が消えるまでの時間 | `1.5` | スクロールを止めてから消えるまでの秒数です。`0.5`〜`5` を指定できます。 |
 
 ### アクティブなペイン
 
@@ -352,6 +415,12 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 
 
 ## 変更履歴
+
+### [Unreleased]
+
+- `@now`（現在の日時）・`@td`（今日の日付）・`@tm`（現在の時刻）を入力し、形式を選んで挿入するタイムスタンプ機能を追加。最近選んだ形式を優先して表示します
+- スクロール中だけ表示されるフローティング目次を追加。表示場所と消えるまでの時間を設定できます
+- ノート先頭のfrontmatter（プロパティ）の最後の行が見出しとして扱われ、見出し横の文字数やセクションのコピー範囲がずれる不具合を修正
 
 ### [0.1.12] - 2026-12-26
 

@@ -155,6 +155,8 @@ test("複数行にカクヨム傍点を挿入して除去すると空行や改�
     addStatusBarItem() {},
     addSettingTab() {},
     registerEditorExtension() {},
+    registerEditorSuggest() {},
+    registerFloatingToc() {},
     registerMarkdownPostProcessor() {},
     registerEvent() {},
     refreshDisplays() {},

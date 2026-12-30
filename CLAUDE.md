@@ -9,6 +9,9 @@ Obsidian 用の日本語小説執筆補助プラグイン。字下げ表示、�
 | `src/main.ts` | プラグイン本体。CodeMirror の ViewPlugin / Decoration、Reading view の後処理、コマンド登録 |
 | `src/parser.ts` | ルビ・傍点記法（`｜漢字《ふりがな》` / `《《傍点》》`）の解析 |
 | `src/count.ts` | 文字数カウントと見出しセクションの範囲計算 |
+| `src/timestamp.ts` | `@now` / `@td` / `@tm` の検出、日時の形式、候補の並び順 |
+| `src/timestampSuggest.ts` | タイムスタンプの入力候補（Obsidian の `EditorSuggest`） |
+| `src/toc.ts` | スクロール中だけ表示するフローティング目次 |
 | `src/settings.ts` | 設定の型・既定値・設定タブ |
 | `styles.css` | エディタ / プレビュー両方のスタイル |
 | `main.js` | esbuild の出力。**リポジトリにコミットする**（Obsidian プラグインの配布物のため） |
@@ -17,7 +20,7 @@ Obsidian 用の日本語小説執筆補助プラグイン。字下げ表示、�
 
 ```bash
 npm run build   # tsc の型チェック + esbuild の production ビルド
-npm test        # 文字数カウントの回帰テスト
+npm test        # 回帰テスト
 npm run dev     # watch ビルド
 ```
 
@@ -28,6 +31,9 @@ npm run dev     # watch ビルド
 - エディタの装飾は CodeMirror 6 の Decoration で行う。空白マークとルビ表示は同じ範囲に重ねると要素が分割されてルビが崩れるため、ルビ記法の範囲は空白マークから除外している（`src/main.ts` の `buildInvisibleDecorations`）
 - 行末の改行マーク（`↵`）は widget として挿入するが、通常の文字として扱うと行が右端まで埋まったときにマークだけ折り返される。`styles.css` の `.jnt-line-break-mark` を幅ゼロの `inline-block` にしてぶら下げ表示にすることで回避している
 - 長文ファイルの性能に配慮する。文字数カウントや見出しカウントは全文の再解析を避け、差分・キャッシュで処理している
+- フローティング目次の見出しは `metadataCache` から取り、スクロールのたびに全文を解析しない。現在位置は、編集・閲覧の両モードで行番号を返す `currentMode.getScroll()` で判定する
+- `src/count.ts` で frontmatter を除外するのは、ノート全文を渡すときだけ。セクション本文や選択範囲は、先頭が `---` でも frontmatter とみなさない
+- タイムスタンプの形式 ID は選択履歴として `data.json` に保存されるため、公開後は変更しない
 
 ## リリース手順
 

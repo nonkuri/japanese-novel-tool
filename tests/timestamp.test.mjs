@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { build } from "esbuild";
+
+const { outputFiles } = await build({
+  entryPoints: ["src/timestamp.ts"],
+  bundle: true,
+  format: "esm",
+  write: false
+});
+const { findTimestampTrigger, orderTimestampFormats } =
+  await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
+
+const texts = (kind, date) => orderTimestampFormats(kind, []).map(({ format }) => format(date));
+
+test("行頭・空白・日本語の直後で反応する", () => {
+  assert.deepEqual(findTimestampTrigger("@now"), { kind: "now", from: 0 });
+  assert.deepEqual(findTimestampTrigger("- @td"), { kind: "td", from: 2 });
+  assert.deepEqual(findTimestampTrigger("本文@tm"), { kind: "tm", from: 2 });
+});
+
+test("入力途中・余分な文字・メールアドレスでは反応しない", () => {
+  for (const text of ["@", "@no", "@nowa", "@td ", "user@now", "a.b@tm", "@@td", "now"]) {
+    assert.equal(findTimestampTrigger(text), null, text);
+  }
+});
+
+test("日時・日付・時刻を各形式で出力する", () => {
+  const date = new Date(2026, 11, 31, 14, 5, 9);
+  assert.deepEqual(texts("now", date), [
+    "2026-12-31 14:05",
+    "2026-12-31 14:05:09",
+    "2026/12/31 14:05",
+    "2026年12月31日 14:05",
+    "2026年12月31日 14時05分",
+    "2026年12月31日（木） 14:05",
+    "令和8年12月31日 14時05分"
+  ]);
+  assert.deepEqual(texts("td", date), [
+    "2026-12-31",
+    "2026/12/31",
+    "2026年12月31日",
+    "2026年12月31日（木）",
+    "12月31日",
+    "令和8年12月31日",
+    "二〇二六年十二月三十一日"
+  ]);
+  assert.deepEqual(texts("tm", date), ["14:05", "14:05:09", "14時05分", "午後2時05分"]);
+});
+
+test("一桁の月日と午前0時・正午を正しく出力する", () => {
+  const midnight = new Date(2027, 0, 10, 0, 3, 0);
+  assert.equal(texts("td", midnight)[0], "2027-01-10");
+  assert.equal(texts("td", midnight)[6], "二〇二七年一月十日");
+  assert.equal(texts("tm", midnight)[3], "午前0時03分");
+  assert.equal(texts("tm", new Date(2027, 0, 20, 12, 0, 0))[3], "午後0時00分");
+  assert.equal(texts("td", new Date(2027, 0, 20))[6], "二〇二七年一月二十日");
+});
+
+test("最近選んだ形式を先頭に並べ、未知のIDは無視する", () => {
+  const ids = orderTimestampFormats("tm", ["am-pm", "removed", "kanji"]).map(({ id }) => id);
+  assert.deepEqual(ids, ["am-pm", "kanji", "colon", "colon-seconds"]);
+});

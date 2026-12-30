@@ -35,15 +35,31 @@ const NEWLINE_PATTERN = /\r\n|\r|\n/g;
 const WHITESPACE_EXCEPT_NEWLINES_PATTERN = /[^\S\r\n]+/g;
 const ATX_HEADING_PATTERN = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
 const SETEXT_HEADING_PATTERN = /^[ \t]*(=+|-+)[ \t]*$/;
+const FRONTMATTER_END_PATTERN = /^---[ \t]*$/;
 const FENCE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})/;
 const CALLOUT_START_PATTERN = /^[ \t]*>[ \t]*\[![^\]]+\]/i;
 const BLOCKQUOTE_PATTERN = /^[ \t]*>/;
 
-export function countNovelCharacters(markdown: string, options: CountOptions): number {
-  return prepareTextForCount(markdown, options).length;
+/**
+ * isWholeDocument はノート全文を渡すときだけ true にする。セクション本文や選択範囲は
+ * 先頭が区切り線の --- でも frontmatter ではないため、見出しの除外方法が変わる。
+ */
+export function countNovelCharacters(markdown: string, options: CountOptions, isWholeDocument = false): number {
+  return prepareTextForCount(markdown, options, isWholeDocument).length;
 }
 
-export function prepareTextForCount(source: string, options: CountOptions): string {
+export function prepareTextForCount(source: string, options: CountOptions, isWholeDocument = false): string {
+  if (isWholeDocument && options.excludeHeadings) {
+    const lines = splitLines(source);
+    const bodyStart = getFrontmatterLineCount(lines);
+    if (bodyStart > 0) {
+      // frontmatter に見出しはないので、見出しの除外は本文だけに適用する
+      const frontmatter = lines.slice(0, bodyStart).join("\n") + (bodyStart < lines.length ? "\n" : "");
+      return prepareTextForCount(frontmatter, { ...options, excludeHeadings: false })
+        + prepareTextForCount(lines.slice(bodyStart).join("\n"), options);
+    }
+  }
+
   let text = source;
   if (options.excludeComments) {
     text = text.replace(COMMENT_PATTERN, "");
@@ -268,15 +284,26 @@ function removeCallouts(source: string): string {
 
 function removeHeadingLines(source: string): string {
   const lines = splitLines(source);
-  const headings = new Set(findHeadings(lines).map((heading) => heading.line));
+  const headings = new Set(findHeadings(lines, 0).map((heading) => heading.line));
   return lines.filter((_, index) => !headings.has(index)).join("\n");
 }
 
-function findHeadings(lines: string[]): Heading[] {
+/** ノート先頭の frontmatter の行数（前後の --- を含む）。ない場合や閉じていない場合は 0。 */
+function getFrontmatterLineCount(lines: string[]): number {
+  // Obsidian は、開始行の --- の後ろに空白があると frontmatter とみなさない
+  if (lines[0] !== "---") {
+    return 0;
+  }
+  const end = lines.findIndex((line, index) => index > 0 && FRONTMATTER_END_PATTERN.test(line));
+  return end + 1;
+}
+
+/** ノート全文以外を渡すときは、startLine に 0 を指定して frontmatter の判定を省く。 */
+function findHeadings(lines: string[], startLine = getFrontmatterLineCount(lines)): Heading[] {
   const headings: Heading[] = [];
   let fenceMarker: string | null = null;
 
-  for (let line = 0; line < lines.length; line += 1) {
+  for (let line = startLine; line < lines.length; line += 1) {
     const value = lines[line] ?? "";
     const fenceMatch = value.match(FENCE_PATTERN);
     if (fenceMatch) {

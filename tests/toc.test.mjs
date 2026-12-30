@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { build } from "esbuild";
+
+const { outputFiles } = await build({
+  entryPoints: ["src/toc.ts"],
+  bundle: true,
+  format: "esm",
+  write: false,
+  // toc.ts が実行時に参照する obsidian の値は、ここで試す関数では使わない
+  plugins: [{
+    name: "obsidian-stub",
+    setup(b) {
+      b.onResolve({ filter: /^obsidian$/ }, () => ({ path: "obsidian", namespace: "stub" }));
+      b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export class MarkdownView {}" }));
+    }
+  }]
+});
+const { findCurrentHeadingIndex, formatHeadingLabel } =
+  await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
+
+test("表示の先頭行が属する見出しを返す", () => {
+  const lines = [2, 10, 20];
+  assert.equal(findCurrentHeadingIndex(lines, 0), -1);
+  assert.equal(findCurrentHeadingIndex(lines, 2), 0);
+  assert.equal(findCurrentHeadingIndex(lines, 19.9), 1);
+  assert.equal(findCurrentHeadingIndex(lines, 500), 2);
+  assert.equal(findCurrentHeadingIndex([], 5), -1);
+});
+
+test("目次の見出しからルビ・傍点・リンク・強調の記法を外す", () => {
+  assert.equal(formatHeadingLabel("第一章　｜邂逅《かいこう》", true), "第一章　邂逅");
+  assert.equal(formatHeadingLabel("試験《《段階》》", true), "試験段階");
+  assert.equal(formatHeadingLabel("[[人物/花子|花子]]と[海](https://example.com)", true), "花子と海");
+  assert.equal(formatHeadingLabel("**序章** - *始まり*", true), "序章 - 始まり");
+});

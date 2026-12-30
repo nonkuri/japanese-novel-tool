@@ -18,7 +18,7 @@ runInNewContext(outputFiles[0].text, {
   module,
   exports: module.exports,
   require: (name) => name === "obsidian"
-    ? { Plugin: class {}, PluginSettingTab: class {} }
+    ? { Plugin: class {}, PluginSettingTab: class {}, EditorSuggest: class { setInstructions() {} } }
     : require(name),
   window: {
     setTimeout: (callback) => { timers.set(++timerId, callback); return timerId; },

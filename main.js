@@ -29,7 +29,7 @@ module.exports = __toCommonJS(main_exports);
 var import_view = require("@codemirror/view");
 var import_language = require("@codemirror/language");
 var import_state = require("@codemirror/state");
-var import_obsidian2 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 
 // src/parser.ts
 var NOVEL_RUBY_REGEXP = /(?<base>[一-龠々仝〆〇ヶ]+|\|[^|｜《》\r\n\u2028\u2029]+|｜[^|｜《》]+)《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
@@ -99,13 +99,22 @@ var NEWLINE_PATTERN = /\r\n|\r|\n/g;
 var WHITESPACE_EXCEPT_NEWLINES_PATTERN = /[^\S\r\n]+/g;
 var ATX_HEADING_PATTERN = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
 var SETEXT_HEADING_PATTERN = /^[ \t]*(=+|-+)[ \t]*$/;
+var FRONTMATTER_END_PATTERN = /^---[ \t]*$/;
 var FENCE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})/;
 var CALLOUT_START_PATTERN = /^[ \t]*>[ \t]*\[![^\]]+\]/i;
 var BLOCKQUOTE_PATTERN = /^[ \t]*>/;
-function countNovelCharacters(markdown, options) {
-  return prepareTextForCount(markdown, options).length;
+function countNovelCharacters(markdown, options, isWholeDocument = false) {
+  return prepareTextForCount(markdown, options, isWholeDocument).length;
 }
-function prepareTextForCount(source, options) {
+function prepareTextForCount(source, options, isWholeDocument = false) {
+  if (isWholeDocument && options.excludeHeadings) {
+    const lines = splitLines(source);
+    const bodyStart = getFrontmatterLineCount(lines);
+    if (bodyStart > 0) {
+      const frontmatter = lines.slice(0, bodyStart).join("\n") + (bodyStart < lines.length ? "\n" : "");
+      return prepareTextForCount(frontmatter, { ...options, excludeHeadings: false }) + prepareTextForCount(lines.slice(bodyStart).join("\n"), options);
+    }
+  }
   let text = source;
   if (options.excludeComments) {
     text = text.replace(COMMENT_PATTERN, "");
@@ -226,14 +235,21 @@ function removeCallouts(source) {
 }
 function removeHeadingLines(source) {
   const lines = splitLines(source);
-  const headings = new Set(findHeadings(lines).map((heading) => heading.line));
+  const headings = new Set(findHeadings(lines, 0).map((heading) => heading.line));
   return lines.filter((_, index) => !headings.has(index)).join("\n");
 }
-function findHeadings(lines) {
+function getFrontmatterLineCount(lines) {
+  if (lines[0] !== "---") {
+    return 0;
+  }
+  const end = lines.findIndex((line, index) => index > 0 && FRONTMATTER_END_PATTERN.test(line));
+  return end + 1;
+}
+function findHeadings(lines, startLine = getFrontmatterLineCount(lines)) {
   var _a, _b, _c, _d, _e, _f, _g, _h;
   const headings = [];
   let fenceMarker = null;
-  for (let line = 0; line < lines.length; line += 1) {
+  for (let line = startLine; line < lines.length; line += 1) {
     const value = (_a = lines[line]) != null ? _a : "";
     const fenceMatch = value.match(FENCE_PATTERN);
     if (fenceMatch) {
@@ -318,6 +334,14 @@ var PANE_ACCENT_COLORS = {
   purple: { label: "\u7D2B", variable: "--color-purple" },
   pink: { label: "\u30D4\u30F3\u30AF", variable: "--color-pink" }
 };
+var FLOATING_TOC_POSITIONS = {
+  "top-right": "\u53F3\u4E0A\uFF08\u65E2\u5B9A\uFF09",
+  "middle-right": "\u53F3\u4E2D\u592E",
+  "bottom-right": "\u53F3\u4E0B",
+  "top-left": "\u5DE6\u4E0A",
+  "middle-left": "\u5DE6\u4E2D\u592E",
+  "bottom-left": "\u5DE6\u4E0B"
+};
 var DEFAULT_SETTINGS = {
   enableIndentation: true,
   showWhitespaceMarks: false,
@@ -327,6 +351,11 @@ var DEFAULT_SETTINGS = {
   rubySizeRatio: 0.5,
   emphasisInsertFormat: "kakuyomu",
   emphasisMark: "\uFE45",
+  enableTimestamp: true,
+  recentTimestampFormats: {},
+  enableFloatingToc: true,
+  floatingTocPosition: "top-right",
+  floatingTocHideDelay: 1.5,
   highlightActivePane: true,
   activePaneHighlightStyle: "outline",
   activePaneAccentColor: "accent",
@@ -392,6 +421,24 @@ var JapaneseNovelToolSettingTab = class extends import_obsidian.PluginSettingTab
       this.plugin.settings.emphasisMark = (_a = Array.from(value.trim())[0]) != null ? _a : "\uFE45";
       await this.plugin.saveSettingsAndRefresh();
       this.display();
+    }));
+    new import_obsidian.Setting(containerEl).setName("\u30BF\u30A4\u30E0\u30B9\u30BF\u30F3\u30D7").setHeading();
+    new import_obsidian.Setting(containerEl).setName("\u30BF\u30A4\u30E0\u30B9\u30BF\u30F3\u30D7\u306E\u5165\u529B\u5019\u88DC\u3092\u8868\u793A").setDesc("@now\uFF08\u73FE\u5728\u306E\u65E5\u6642\uFF09\u3001@td\uFF08\u4ECA\u65E5\u306E\u65E5\u4ED8\uFF09\u3001@tm\uFF08\u73FE\u5728\u306E\u6642\u523B\uFF09\u3068\u5165\u529B\u3059\u308B\u3068\u3001\u5F62\u5F0F\u306E\u5019\u88DC\u3092\u8868\u793A\u3057\u307E\u3059\u3002\u6700\u8FD1\u9078\u3093\u3060\u5F62\u5F0F\u307B\u3069\u4E0A\u306B\u4E26\u3073\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableTimestamp).onChange(async (value) => {
+      this.plugin.settings.enableTimestamp = value;
+      await this.plugin.saveSettingsAndRefresh();
+    }));
+    new import_obsidian.Setting(containerEl).setName("\u30D5\u30ED\u30FC\u30C6\u30A3\u30F3\u30B0\u76EE\u6B21").setHeading();
+    new import_obsidian.Setting(containerEl).setName("\u30B9\u30AF\u30ED\u30FC\u30EB\u4E2D\u306B\u76EE\u6B21\u3092\u8868\u793A").setDesc("\u30B9\u30AF\u30ED\u30FC\u30EB\u3057\u3066\u3044\u308B\u9593\u3060\u3051\u3001\u73FE\u5728\u4F4D\u7F6E\u3092\u793A\u3059\u76EE\u6B21\u3092\u672C\u6587\u306B\u91CD\u306D\u3066\u8868\u793A\u3057\u307E\u3059\u3002\u898B\u51FA\u3057\u3092\u30AF\u30EA\u30C3\u30AF\u3059\u308B\u3068\u79FB\u52D5\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableFloatingToc).onChange(async (value) => {
+      this.plugin.settings.enableFloatingToc = value;
+      await this.plugin.saveSettingsAndRefresh();
+    }));
+    new import_obsidian.Setting(containerEl).setName("\u76EE\u6B21\u306E\u8868\u793A\u5834\u6240").setDesc("\u30DA\u30A4\u30F3\u306E\u4E2D\u3067\u76EE\u6B21\u3092\u8868\u793A\u3059\u308B\u4F4D\u7F6E\u3067\u3059\u3002").addDropdown((dropdown) => dropdown.addOptions(FLOATING_TOC_POSITIONS).setValue(this.plugin.settings.floatingTocPosition).onChange(async (value) => {
+      this.plugin.settings.floatingTocPosition = value;
+      await this.plugin.saveSettingsAndRefresh();
+    }));
+    new import_obsidian.Setting(containerEl).setName("\u76EE\u6B21\u304C\u6D88\u3048\u308B\u307E\u3067\u306E\u6642\u9593").setDesc("\u30B9\u30AF\u30ED\u30FC\u30EB\u3092\u6B62\u3081\u3066\u304B\u3089\u76EE\u6B21\u304C\u6D88\u3048\u308B\u307E\u3067\u306E\u79D2\u6570\u3067\u3059\u3002").addSlider((slider) => slider.setLimits(0.5, 5, 0.5).setDynamicTooltip().setValue(this.plugin.settings.floatingTocHideDelay).onChange(async (value) => {
+      this.plugin.settings.floatingTocHideDelay = value;
+      await this.plugin.saveSettingsAndRefresh();
     }));
     new import_obsidian.Setting(containerEl).setName("\u30A2\u30AF\u30C6\u30A3\u30D6\u306A\u30DA\u30A4\u30F3").setHeading();
     new import_obsidian.Setting(containerEl).setName("\u30A2\u30AF\u30C6\u30A3\u30D6\u306A\u30DA\u30A4\u30F3\u3092\u5F37\u8ABF").setDesc("\u7DE8\u96C6\u5BFE\u8C61\u306E\u30DA\u30A4\u30F3\u306B\u67A0\u7DDA\u307E\u305F\u306F\u30D0\u30FC\u3092\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.highlightActivePane).onChange(async (value) => {
@@ -467,17 +514,300 @@ var JapaneseNovelToolSettingTab = class extends import_obsidian.PluginSettingTab
   }
 };
 
+// src/timestampSuggest.ts
+var import_obsidian2 = require("obsidian");
+
+// src/timestamp.ts
+var WEEKDAYS = ["\u65E5", "\u6708", "\u706B", "\u6C34", "\u6728", "\u91D1", "\u571F"];
+var KANJI_DIGITS = ["\u3007", "\u4E00", "\u4E8C", "\u4E09", "\u56DB", "\u4E94", "\u516D", "\u4E03", "\u516B", "\u4E5D"];
+var TRIGGER_PATTERN = /(?:^|[^A-Za-z0-9._%+@-])@(now|td|tm)$/;
+var pad = (value) => String(value).padStart(2, "0");
+var hyphenDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+var slashDate = (d) => `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+var monthDay = (d) => `${d.getMonth() + 1}\u6708${d.getDate()}\u65E5`;
+var kanjiUnitDate = (d) => `${d.getFullYear()}\u5E74${monthDay(d)}`;
+var weekdayDate = (d) => `${kanjiUnitDate(d)}\uFF08${WEEKDAYS[d.getDay()]}\uFF09`;
+var eraDate = (d) => {
+  var _a, _b, _c, _d;
+  const parts = new Intl.DateTimeFormat("ja-JP-u-ca-japanese", { era: "long", year: "numeric" }).formatToParts(d);
+  const era = (_b = (_a = parts.find((part) => part.type === "era")) == null ? void 0 : _a.value) != null ? _b : "";
+  const year = (_d = (_c = parts.find((part) => part.type === "year")) == null ? void 0 : _c.value) != null ? _d : "";
+  return `${era}${year === "1" ? "\u5143" : year}\u5E74${monthDay(d)}`;
+};
+function toKanjiNumber(value) {
+  const tens = Math.floor(value / 10);
+  const ones = value % 10;
+  return (tens > 1 ? KANJI_DIGITS[tens] : "") + (tens > 0 ? "\u5341" : "") + (ones > 0 ? KANJI_DIGITS[ones] : "");
+}
+var kanjiNumeralDate = (d) => {
+  const year = Array.from(String(d.getFullYear()), (digit) => KANJI_DIGITS[Number(digit)]).join("");
+  return `${year}\u5E74${toKanjiNumber(d.getMonth() + 1)}\u6708${toKanjiNumber(d.getDate())}\u65E5`;
+};
+var colonTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+var colonTimeSeconds = (d) => `${colonTime(d)}:${pad(d.getSeconds())}`;
+var kanjiUnitTime = (d) => `${d.getHours()}\u6642${pad(d.getMinutes())}\u5206`;
+var amPmTime = (d) => `${d.getHours() < 12 ? "\u5348\u524D" : "\u5348\u5F8C"}${d.getHours() % 12}\u6642${pad(d.getMinutes())}\u5206`;
+var TIMESTAMP_FORMATS = {
+  now: [
+    { id: "hyphen", format: (d) => `${hyphenDate(d)} ${colonTime(d)}` },
+    { id: "hyphen-seconds", format: (d) => `${hyphenDate(d)} ${colonTimeSeconds(d)}` },
+    { id: "slash", format: (d) => `${slashDate(d)} ${colonTime(d)}` },
+    { id: "kanji-colon", format: (d) => `${kanjiUnitDate(d)} ${colonTime(d)}` },
+    { id: "kanji", format: (d) => `${kanjiUnitDate(d)} ${kanjiUnitTime(d)}` },
+    { id: "weekday", format: (d) => `${weekdayDate(d)} ${colonTime(d)}` },
+    { id: "era", format: (d) => `${eraDate(d)} ${kanjiUnitTime(d)}` }
+  ],
+  td: [
+    { id: "hyphen", format: hyphenDate },
+    { id: "slash", format: slashDate },
+    { id: "kanji", format: kanjiUnitDate },
+    { id: "weekday", format: weekdayDate },
+    { id: "month-day", format: monthDay },
+    { id: "era", format: eraDate },
+    { id: "kanji-numeral", format: kanjiNumeralDate }
+  ],
+  tm: [
+    { id: "colon", format: colonTime },
+    { id: "colon-seconds", format: colonTimeSeconds },
+    { id: "kanji", format: kanjiUnitTime },
+    { id: "am-pm", format: amPmTime }
+  ]
+};
+function findTimestampTrigger(textBeforeCursor) {
+  const match = TRIGGER_PATTERN.exec(textBeforeCursor);
+  if (!match) return null;
+  const kind = match[1];
+  return { kind, from: textBeforeCursor.length - kind.length - 1 };
+}
+function orderTimestampFormats(kind, recentIds) {
+  const formats = TIMESTAMP_FORMATS[kind];
+  const recent = recentIds.map((id) => formats.find((format) => format.id === id)).filter((format) => format !== void 0);
+  return [...recent, ...formats.filter((format) => !recent.includes(format))];
+}
+
+// src/timestampSuggest.ts
+var TimestampSuggest = class extends import_obsidian2.EditorSuggest {
+  constructor(plugin) {
+    super(plugin.app);
+    this.plugin = plugin;
+    this.setInstructions([
+      { command: "\u2191\u2193", purpose: "\u5F62\u5F0F\u3092\u9078\u629E" },
+      { command: "\u21B5", purpose: "\u633F\u5165" },
+      { command: "esc", purpose: "\u9589\u3058\u308B" }
+    ]);
+  }
+  onTrigger(cursor, editor) {
+    if (!this.plugin.settings.enableTimestamp) return null;
+    const trigger = findTimestampTrigger(editor.getLine(cursor.line).slice(0, cursor.ch));
+    if (!trigger) return null;
+    return { start: { line: cursor.line, ch: trigger.from }, end: cursor, query: trigger.kind };
+  }
+  getSuggestions(context) {
+    var _a;
+    const kind = context.query;
+    const now = /* @__PURE__ */ new Date();
+    return orderTimestampFormats(kind, (_a = this.plugin.settings.recentTimestampFormats[kind]) != null ? _a : []).map(({ id, format }) => ({ kind, formatId: id, text: format(now) }));
+  }
+  renderSuggestion(suggestion, el) {
+    el.setText(suggestion.text);
+  }
+  selectSuggestion(suggestion) {
+    if (!this.context) return;
+    const { editor, start, end } = this.context;
+    editor.replaceRange(suggestion.text, start, end);
+    editor.setCursor({ line: start.line, ch: start.ch + suggestion.text.length });
+    this.close();
+    void this.plugin.rememberTimestampFormat(suggestion.kind, suggestion.formatId);
+  }
+};
+
+// src/toc.ts
+var import_obsidian3 = require("obsidian");
+var AUTO_SCROLL_GRACE = 500;
+var SCROLL_CONTINUATION = 300;
+function findCurrentHeadingIndex(headingLines, topLine) {
+  let current = -1;
+  for (let index = 0; index < headingLines.length && headingLines[index] <= topLine; index += 1) {
+    current = index;
+  }
+  return current;
+}
+function formatHeadingLabel(heading, enableKakuyomuEmphasis) {
+  return stripNovelMarkup(heading, enableKakuyomuEmphasis).replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|==|`)(.+?)\1/g, "$2").replace(/\*(.+?)\*/g, "$1").trim();
+}
+var FloatingToc = class {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.view = null;
+    this.scroller = null;
+    this.headings = null;
+    this.items = [];
+    this.currentIndex = -1;
+    this.hideTimer = null;
+    this.updateFrame = null;
+    this.lastScrollAt = 0;
+    this.ignoreScrollUntil = 0;
+    this.pinned = false;
+    this.lastScrollTops = /* @__PURE__ */ new WeakMap();
+    /** scroll はバブルしないため、ドキュメントのキャプチャ段階でまとめて受け取る。 */
+    this.handleScroll = (event) => {
+      var _a, _b, _c;
+      if (!this.plugin.settings.enableFloatingToc) return;
+      const scroller = event.target;
+      const isEditor = (_a = scroller.classList) == null ? void 0 : _a.contains("cm-scroller");
+      if (!isEditor && !((_b = scroller.classList) == null ? void 0 : _b.contains("markdown-preview-view"))) return;
+      const previousTop = this.lastScrollTops.get(scroller);
+      this.lastScrollTops.set(scroller, scroller.scrollTop);
+      if (previousTop === scroller.scrollTop) return;
+      const root = isEditor ? scroller.parentElement : scroller;
+      if ((_c = root == null ? void 0 : root.parentElement) == null ? void 0 : _c.closest(".cm-editor, .markdown-preview-view, .markdown-embed")) return;
+      const now = Date.now();
+      if (now < this.ignoreScrollUntil) return;
+      const view = this.findView(scroller);
+      if (!view) return;
+      this.lastScrollAt = now;
+      if (this.view !== view) this.hide();
+      this.view = view;
+      this.scroller = scroller;
+      this.scheduleHide();
+      if (this.updateFrame === null) {
+        this.updateFrame = window.requestAnimationFrame(() => {
+          this.updateFrame = null;
+          this.update();
+        });
+      }
+    };
+    this.panel = createDiv({ cls: "jnt-toc", attr: { role: "navigation" } });
+    this.panel.addEventListener("mousedown", (event) => event.preventDefault());
+    this.panel.addEventListener("click", (event) => this.handleClick(event));
+    this.panel.addEventListener("wheel", (event) => this.handleWheel(event), { passive: false });
+    this.panel.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "touch" || Date.now() - this.lastScrollAt < SCROLL_CONTINUATION) return;
+      this.pinned = true;
+      this.clearHideTimer();
+    });
+    this.panel.addEventListener("pointerleave", () => {
+      if (!this.pinned) return;
+      this.pinned = false;
+      this.scheduleHide();
+    });
+  }
+  /** 目次を消し、直後に起きる自動スクロール（入力への追従、開いたときの位置の復元）でも表示しない。 */
+  suppress() {
+    this.hide();
+    this.ignoreScrollUntil = Date.now() + AUTO_SCROLL_GRACE;
+  }
+  hide() {
+    this.clearHideTimer();
+    if (this.updateFrame !== null) {
+      window.cancelAnimationFrame(this.updateFrame);
+      this.updateFrame = null;
+    }
+    this.pinned = false;
+    this.panel.removeClass("is-visible");
+  }
+  destroy() {
+    var _a;
+    this.hide();
+    (_a = this.panel.parentElement) == null ? void 0 : _a.removeClass("jnt-toc-host");
+    this.panel.remove();
+    this.view = null;
+    this.scroller = null;
+  }
+  findView(scroller) {
+    for (const leaf of this.plugin.app.workspace.getLeavesOfType("markdown")) {
+      if (leaf.view instanceof import_obsidian3.MarkdownView && leaf.view.contentEl.contains(scroller)) return leaf.view;
+    }
+    return null;
+  }
+  update() {
+    var _a, _b;
+    const view = this.view;
+    const file = view == null ? void 0 : view.file;
+    if (!view || !file) return;
+    const headings = (_a = this.plugin.app.metadataCache.getFileCache(file)) == null ? void 0 : _a.headings;
+    if (!headings || headings.length === 0) {
+      this.hide();
+      return;
+    }
+    const host = view.contentEl;
+    if (this.panel.parentElement !== host) {
+      (_b = this.panel.parentElement) == null ? void 0 : _b.removeClass("jnt-toc-host");
+      host.addClass("jnt-toc-host");
+      host.appendChild(this.panel);
+    }
+    if (this.headings !== headings) this.render(headings);
+    this.panel.dataset.position = this.plugin.settings.floatingTocPosition;
+    const topLine = view.currentMode.getScroll() + 1;
+    this.setCurrent(findCurrentHeadingIndex(headings.map((heading) => heading.position.start.line), topLine));
+    this.panel.addClass("is-visible");
+  }
+  render(headings) {
+    const minLevel = Math.min(...headings.map((heading) => heading.level));
+    this.panel.empty();
+    this.headings = headings;
+    this.currentIndex = -1;
+    this.items = headings.map((heading, index) => {
+      const item = this.panel.createDiv({
+        cls: "jnt-toc-item",
+        text: formatHeadingLabel(heading.heading, this.plugin.settings.enableKakuyomuEmphasis),
+        attr: { "data-index": String(index) }
+      });
+      item.style.setProperty("--jnt-toc-depth", String(heading.level - minLevel));
+      return item;
+    });
+  }
+  setCurrent(index) {
+    if (index !== this.currentIndex) {
+      const previous = this.items[this.currentIndex];
+      previous == null ? void 0 : previous.removeClass("is-current");
+      previous == null ? void 0 : previous.removeAttribute("aria-current");
+      const current = this.items[index];
+      current == null ? void 0 : current.addClass("is-current");
+      current == null ? void 0 : current.setAttribute("aria-current", "true");
+      this.currentIndex = index;
+    }
+    if (this.pinned) return;
+    const item = this.items[index];
+    this.panel.scrollTop = item ? item.offsetTop - (this.panel.clientHeight - item.offsetHeight) / 2 : 0;
+  }
+  handleClick(event) {
+    var _a, _b;
+    const item = event.target.closest(".jnt-toc-item");
+    const heading = (_a = this.headings) == null ? void 0 : _a[Number(item == null ? void 0 : item.dataset.index)];
+    if (!item || !heading) return;
+    (_b = this.view) == null ? void 0 : _b.currentMode.applyScroll(heading.position.start.line);
+  }
+  handleWheel(event) {
+    if (this.pinned || !this.scroller || Date.now() - this.lastScrollAt >= SCROLL_CONTINUATION) return;
+    event.preventDefault();
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? this.scroller.clientHeight : 1;
+    this.scroller.scrollTop += event.deltaY * unit;
+  }
+  scheduleHide() {
+    this.clearHideTimer();
+    if (this.pinned) return;
+    this.hideTimer = window.setTimeout(() => this.hide(), this.plugin.settings.floatingTocHideDelay * 1e3);
+  }
+  clearHideTimer() {
+    if (this.hideTimer === null) return;
+    window.clearTimeout(this.hideTimer);
+    this.hideTimer = null;
+  }
+};
+
 // src/main.ts
 var ACTIVE_PANE_CLASS = "jnt-active-leaf";
 function clampWidth(value, min, max, fallback) {
   if (!Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, Math.round(value)));
 }
-var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
+var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
   constructor() {
     super(...arguments);
     this.headingSectionCache = /* @__PURE__ */ new Map();
     this.characterCountTimer = null;
+    this.floatingToc = null;
   }
   async onload() {
     await this.loadSettings();
@@ -487,6 +817,8 @@ var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
     this.registerEditorExtension(this.createHeadingCountExtension());
     this.registerEditorExtension(this.createRubyExtension());
     this.registerEditorExtension(this.createInvisiblesExtension());
+    this.registerEditorSuggest(new TimestampSuggest(this));
+    this.registerFloatingToc();
     this.registerMarkdownPostProcessor((el, ctx) => {
       var _a;
       if (this.settings.enableRubyRendering) {
@@ -532,6 +864,8 @@ var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
     await this.refreshDisplays();
   }
   onunload() {
+    var _a;
+    (_a = this.floatingToc) == null ? void 0 : _a.destroy();
     document.body.style.removeProperty("--jnt-ruby-size");
     document.body.style.removeProperty("--jnt-pane-accent");
     document.body.style.removeProperty("--jnt-pane-outline-width");
@@ -548,9 +882,32 @@ var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, data != null ? data : {});
   }
   async saveSettingsAndRefresh() {
+    var _a;
     await this.saveData(this.settings);
     this.applyStyleSettings();
+    (_a = this.floatingToc) == null ? void 0 : _a.hide();
     await this.refreshDisplays();
+  }
+  /** 選んだ形式を次回の先頭に出す。表示には影響しないため、保存だけ行う。 */
+  async rememberTimestampFormat(kind, formatId) {
+    var _a, _b;
+    const recent = this.settings.recentTimestampFormats;
+    if (((_a = recent[kind]) == null ? void 0 : _a[0]) === formatId) return;
+    this.settings.recentTimestampFormats = {
+      ...recent,
+      [kind]: [formatId, ...((_b = recent[kind]) != null ? _b : []).filter((id) => id !== formatId)]
+    };
+    await this.saveData(this.settings);
+  }
+  registerFloatingToc() {
+    const toc = new FloatingToc(this);
+    this.floatingToc = toc;
+    const observe = (doc) => this.registerDomEvent(doc, "scroll", toc.handleScroll, { capture: true, passive: true });
+    observe(document);
+    this.app.workspace.onLayoutReady(() => this.app.workspace.iterateAllLeaves((leaf) => observe(leaf.view.containerEl.ownerDocument)));
+    this.registerEvent(this.app.workspace.on("window-open", (_win, win) => observe(win.document)));
+    this.registerEvent(this.app.workspace.on("editor-change", () => toc.suppress()));
+    this.registerEvent(this.app.workspace.on("file-open", () => toc.suppress()));
   }
   applyStyleSettings() {
     var _a;
@@ -614,10 +971,10 @@ var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
    */
   getActivePaneView() {
     const workspace = this.app.workspace;
-    const active = workspace.getActiveViewOfType(import_obsidian2.MarkdownView);
+    const active = workspace.getActiveViewOfType(import_obsidian4.MarkdownView);
     if (active && active.leaf.getRoot() === workspace.rootSplit) return active;
     const lastEditor = workspace.activeEditor;
-    if (lastEditor instanceof import_obsidian2.MarkdownView && lastEditor.leaf.getRoot() === workspace.rootSplit) {
+    if (lastEditor instanceof import_obsidian4.MarkdownView && lastEditor.leaf.getRoot() === workspace.rootSplit) {
       return lastEditor;
     }
     return null;
@@ -636,14 +993,15 @@ var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
       this.statusBarItem.hide();
       return;
     }
-    const view = this.app.workspace.getActiveViewOfType(import_obsidian2.MarkdownView);
+    const view = this.app.workspace.getActiveViewOfType(import_obsidian4.MarkdownView);
     if (!view) {
       this.statusBarItem.hide();
       return;
     }
     const selectedText = view.editor.getSelection();
-    const target = selectedText.length > 0 ? selectedText : view.editor.getValue();
-    const count = countNovelCharacters(target, this.getCountOptions());
+    const hasSelection = selectedText.length > 0;
+    const target = hasSelection ? selectedText : view.editor.getValue();
+    const count = countNovelCharacters(target, this.getCountOptions(), !hasSelection);
     this.statusBarItem.setText(`${this.settings.countPrefix}${formatCount(count)}${this.settings.countSuffix}`);
     this.statusBarItem.show();
   }
@@ -955,7 +1313,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian2.Plugin {
       return;
     }
     const file = this.app.vault.getAbstractFileByPath(context.sourcePath);
-    if (!(file instanceof import_obsidian2.TFile) || file.extension !== "md") {
+    if (!(file instanceof import_obsidian4.TFile) || file.extension !== "md") {
       return;
     }
     const sections = await this.getCachedHeadingSections(file);
@@ -1180,12 +1538,12 @@ function copyHeadingSection(editor, includeHeading) {
   const startLine = range.kind === "section" && !includeHeading ? range.bodyStartLine : range.headingLine;
   const text = lines.slice(startLine, range.endLine).join("\n").replace(/\n+$/, "");
   if (text.length === 0) {
-    new import_obsidian2.Notice("\u30B3\u30D4\u30FC\u3059\u308B\u672C\u6587\u304C\u3042\u308A\u307E\u305B\u3093");
+    new import_obsidian4.Notice("\u30B3\u30D4\u30FC\u3059\u308B\u672C\u6587\u304C\u3042\u308A\u307E\u305B\u3093");
     return;
   }
   const successMessage = range.kind === "document" ? "\u5168\u6587\u3092\u30B3\u30D4\u30FC\u3057\u307E\u3057\u305F(\u898B\u51FA\u3057\u306A\u3057)" : range.kind === "preamble" ? "\u524D\u6587\u3092\u30B3\u30D4\u30FC\u3057\u307E\u3057\u305F" : includeHeading ? "\u30BB\u30AF\u30B7\u30E7\u30F3\u3092\u30B3\u30D4\u30FC\u3057\u307E\u3057\u305F(\u898B\u51FA\u3057\u3092\u542B\u3080)" : "\u30BB\u30AF\u30B7\u30E7\u30F3\u3092\u30B3\u30D4\u30FC\u3057\u307E\u3057\u305F(\u898B\u51FA\u3057\u3092\u9664\u304F)";
   void navigator.clipboard.writeText(text).then(
-    () => new import_obsidian2.Notice(successMessage),
-    () => new import_obsidian2.Notice("\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u3078\u306E\u30B3\u30D4\u30FC\u306B\u5931\u6557\u3057\u307E\u3057\u305F")
+    () => new import_obsidian4.Notice(successMessage),
+    () => new import_obsidian4.Notice("\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u3078\u306E\u30B3\u30D4\u30FC\u306B\u5931\u6557\u3057\u307E\u3057\u305F")
   );
 }

@@ -1,5 +1,6 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import JapaneseNovelToolPlugin from "./main";
+import type { TimestampKind } from "./timestamp";
 
 export type PaneAccentColor =
   | "accent"
@@ -27,6 +28,23 @@ export const PANE_ACCENT_COLORS: Record<PaneAccentColor, { label: string; variab
   pink: { label: "ピンク", variable: "--color-pink" }
 };
 
+export type FloatingTocPosition =
+  | "top-right"
+  | "middle-right"
+  | "bottom-right"
+  | "top-left"
+  | "middle-left"
+  | "bottom-left";
+
+export const FLOATING_TOC_POSITIONS: Record<FloatingTocPosition, string> = {
+  "top-right": "右上（既定）",
+  "middle-right": "右中央",
+  "bottom-right": "右下",
+  "top-left": "左上",
+  "middle-left": "左中央",
+  "bottom-left": "左下"
+};
+
 export interface JapaneseNovelToolSettings {
   enableIndentation: boolean;
   showWhitespaceMarks: boolean;
@@ -36,6 +54,12 @@ export interface JapaneseNovelToolSettings {
   rubySizeRatio: number;
   emphasisInsertFormat: "kakuyomu" | "aozora";
   emphasisMark: string;
+  enableTimestamp: boolean;
+  /** 種類ごとの、最近選んだ順の形式ID */
+  recentTimestampFormats: Partial<Record<TimestampKind, string[]>>;
+  enableFloatingToc: boolean;
+  floatingTocPosition: FloatingTocPosition;
+  floatingTocHideDelay: number;
   highlightActivePane: boolean;
   activePaneHighlightStyle: "outline" | "bar";
   activePaneAccentColor: PaneAccentColor;
@@ -65,6 +89,11 @@ export const DEFAULT_SETTINGS: JapaneseNovelToolSettings = {
   rubySizeRatio: 0.5,
   emphasisInsertFormat: "kakuyomu",
   emphasisMark: "﹅",
+  enableTimestamp: true,
+  recentTimestampFormats: {},
+  enableFloatingToc: true,
+  floatingTocPosition: "top-right",
+  floatingTocHideDelay: 1.5,
   highlightActivePane: true,
   activePaneHighlightStyle: "outline",
   activePaneAccentColor: "accent",
@@ -190,6 +219,53 @@ export class JapaneseNovelToolSettingTab extends PluginSettingTab {
           this.plugin.settings.emphasisMark = Array.from(value.trim())[0] ?? "﹅";
           await this.plugin.saveSettingsAndRefresh();
           this.display();
+        }));
+
+    new Setting(containerEl).setName("タイムスタンプ").setHeading();
+
+    new Setting(containerEl)
+      .setName("タイムスタンプの入力候補を表示")
+      .setDesc("@now（現在の日時）、@td（今日の日付）、@tm（現在の時刻）と入力すると、形式の候補を表示します。最近選んだ形式ほど上に並びます。")
+      .addToggle((toggle) => toggle
+        .setValue(this.plugin.settings.enableTimestamp)
+        .onChange(async (value) => {
+          this.plugin.settings.enableTimestamp = value;
+          await this.plugin.saveSettingsAndRefresh();
+        }));
+
+    new Setting(containerEl).setName("フローティング目次").setHeading();
+
+    new Setting(containerEl)
+      .setName("スクロール中に目次を表示")
+      .setDesc("スクロールしている間だけ、現在位置を示す目次を本文に重ねて表示します。見出しをクリックすると移動します。")
+      .addToggle((toggle) => toggle
+        .setValue(this.plugin.settings.enableFloatingToc)
+        .onChange(async (value) => {
+          this.plugin.settings.enableFloatingToc = value;
+          await this.plugin.saveSettingsAndRefresh();
+        }));
+
+    new Setting(containerEl)
+      .setName("目次の表示場所")
+      .setDesc("ペインの中で目次を表示する位置です。")
+      .addDropdown((dropdown) => dropdown
+        .addOptions(FLOATING_TOC_POSITIONS)
+        .setValue(this.plugin.settings.floatingTocPosition)
+        .onChange(async (value: FloatingTocPosition) => {
+          this.plugin.settings.floatingTocPosition = value;
+          await this.plugin.saveSettingsAndRefresh();
+        }));
+
+    new Setting(containerEl)
+      .setName("目次が消えるまでの時間")
+      .setDesc("スクロールを止めてから目次が消えるまでの秒数です。")
+      .addSlider((slider) => slider
+        .setLimits(0.5, 5, 0.5)
+        .setDynamicTooltip()
+        .setValue(this.plugin.settings.floatingTocHideDelay)
+        .onChange(async (value) => {
+          this.plugin.settings.floatingTocHideDelay = value;
+          await this.plugin.saveSettingsAndRefresh();
         }));
 
     new Setting(containerEl).setName("アクティブなペイン").setHeading();

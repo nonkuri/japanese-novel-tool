@@ -18,6 +18,9 @@ import {
   JapaneseNovelToolSettingTab,
   PANE_ACCENT_COLORS
 } from "./settings";
+import { TimestampKind } from "./timestamp";
+import { TimestampSuggest } from "./timestampSuggest";
+import { FloatingToc } from "./toc";
 
 const ACTIVE_PANE_CLASS = "jnt-active-leaf";
 
@@ -31,6 +34,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
   private statusBarItem!: HTMLElement;
   private headingSectionCache = new Map<string, { mtime: number; sections: HeadingSection[] }>();
   private characterCountTimer: number | null = null;
+  private floatingToc: FloatingToc | null = null;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -40,6 +44,8 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     this.registerEditorExtension(this.createHeadingCountExtension());
     this.registerEditorExtension(this.createRubyExtension());
     this.registerEditorExtension(this.createInvisiblesExtension());
+    this.registerEditorSuggest(new TimestampSuggest(this));
+    this.registerFloatingToc();
 
     this.registerMarkdownPostProcessor((el, ctx) => {
       if (this.settings.enableRubyRendering) {
@@ -94,6 +100,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.floatingToc?.destroy();
     document.body.style.removeProperty("--jnt-ruby-size");
     document.body.style.removeProperty("--jnt-pane-accent");
     document.body.style.removeProperty("--jnt-pane-outline-width");
@@ -114,7 +121,33 @@ export default class JapaneseNovelToolPlugin extends Plugin {
   async saveSettingsAndRefresh(): Promise<void> {
     await this.saveData(this.settings);
     this.applyStyleSettings();
+    this.floatingToc?.hide();
     await this.refreshDisplays();
+  }
+
+  /** 選んだ形式を次回の先頭に出す。表示には影響しないため、保存だけ行う。 */
+  async rememberTimestampFormat(kind: TimestampKind, formatId: string): Promise<void> {
+    const recent = this.settings.recentTimestampFormats;
+    if (recent[kind]?.[0] === formatId) return;
+    this.settings.recentTimestampFormats = {
+      ...recent,
+      [kind]: [formatId, ...(recent[kind] ?? []).filter((id) => id !== formatId)]
+    };
+    await this.saveData(this.settings);
+  }
+
+  private registerFloatingToc(): void {
+    const toc = new FloatingToc(this);
+    this.floatingToc = toc;
+    // 同じ関数の重複登録はブラウザ側で無視されるため、登録済みかどうかは確認しない
+    const observe = (doc: Document) =>
+      this.registerDomEvent(doc, "scroll", toc.handleScroll, { capture: true, passive: true });
+    observe(document);
+    this.app.workspace.onLayoutReady(() =>
+      this.app.workspace.iterateAllLeaves((leaf) => observe(leaf.view.containerEl.ownerDocument)));
+    this.registerEvent(this.app.workspace.on("window-open", (_win, win) => observe(win.document)));
+    this.registerEvent(this.app.workspace.on("editor-change", () => toc.suppress()));
+    this.registerEvent(this.app.workspace.on("file-open", () => toc.suppress()));
   }
 
   private applyStyleSettings(): void {
@@ -214,8 +247,9 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     }
 
     const selectedText = view.editor.getSelection();
-    const target = selectedText.length > 0 ? selectedText : view.editor.getValue();
-    const count = countNovelCharacters(target, this.getCountOptions());
+    const hasSelection = selectedText.length > 0;
+    const target = hasSelection ? selectedText : view.editor.getValue();
+    const count = countNovelCharacters(target, this.getCountOptions(), !hasSelection);
     this.statusBarItem.setText(`${this.settings.countPrefix}${formatCount(count)}${this.settings.countSuffix}`);
     this.statusBarItem.show();
   }
