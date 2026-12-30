@@ -6,6 +6,8 @@ import { stripNovelMarkup } from "./parser";
 const AUTO_SCROLL_GRACE = 500;
 /** 目次の上でホイールを回しても、直前の本文スクロールの続きとみなす間隔 (ms) */
 const SCROLL_CONTINUATION = 300;
+/** ホイール操作の手ぶれと、目次へのポインタの移動を区別する距離 (px) */
+const POINTER_MOVE_THRESHOLD = 5;
 /** ポインタの近くに表示するときの、ポインタとの間隔とペインの端からの余白 (px) */
 const POINTER_GAP = 16;
 const PANE_MARGIN = 8;
@@ -36,8 +38,13 @@ export function placeNearPointer(
   };
 }
 
-/** 表示の先頭行が属する見出しの番号を返す。最初の見出しより前なら -1。 */
-export function findCurrentHeadingIndex(headingLines: readonly number[], topLine: number): number {
+/**
+ * 表示の先頭が属する見出しの番号を返す。最初の見出しより前なら -1。
+ * scroll は小数の行番号。見出しへ移動した直後は 99.9 のようにわずかに手前を指すため、
+ * 四捨五入して判定する。1行先まで見ると、連続する見出しで次の見出しを選んでしまう。
+ */
+export function findCurrentHeadingIndex(headingLines: readonly number[], scroll: number): number {
+  const topLine = Math.round(scroll);
   let current = -1;
   for (let index = 0; index < headingLines.length && headingLines[index] <= topLine; index += 1) {
     current = index;
@@ -47,9 +54,11 @@ export function findCurrentHeadingIndex(headingLines: readonly number[], topLine
 
 /** 目次に表示する文字列。ルビはふりがなを省き、リンクや強調の記号を外す。 */
 export function formatHeadingLabel(heading: string, enableKakuyomuEmphasis: boolean): string {
-  return stripNovelMarkup(heading, enableKakuyomuEmphasis)
+  // [[リンク先|表示名]] の区切りがルビの | と解釈されないよう、リンクを先に外す
+  const text = heading
     .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+  return stripNovelMarkup(text, enableKakuyomuEmphasis)
     .replace(/(\*\*|__|~~|==|`)(.+?)\1/g, "$2")
     .replace(/\*(.+?)\*/g, "$1")
     .trim();
@@ -67,8 +76,11 @@ export class FloatingToc {
   private updateFrame: number | null = null;
   private lastScrollAt = 0;
   private ignoreScrollUntil = 0;
+  private readonly ignoreViewScrollUntil = new WeakMap<MarkdownView, number>();
   private pinned = false;
   private pointer: { x: number; y: number; doc: Document } | null = null;
+  /** 最後に本文がスクロールしたときのポインタの位置 */
+  private pointerAtScroll: { x: number; y: number } | null = null;
   private readonly lastScrollTops = new WeakMap<HTMLElement, number>();
 
   constructor(private readonly plugin: JapaneseNovelToolPlugin) {
@@ -79,7 +91,9 @@ export class FloatingToc {
     this.panel.addEventListener("wheel", (event) => this.handleWheel(event), { passive: false });
     // 静止したマウスの下に目次が現れただけでは固定せず、実際に動かしたときだけ消さずに残す
     this.panel.addEventListener("pointermove", (event) => {
-      if (event.pointerType === "touch" || Date.now() - this.lastScrollAt < SCROLL_CONTINUATION) return;
+      if (event.pointerType === "touch") return;
+      const origin = this.pointerAtScroll;
+      if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < POINTER_MOVE_THRESHOLD) return;
       this.pinned = true;
       this.clearHideTimer();
     });
@@ -92,15 +106,14 @@ export class FloatingToc {
 
   /** scroll はバブルしないため、ドキュメントのキャプチャ段階でまとめて受け取る。 */
   readonly handleScroll = (event: Event): void => {
-    if (!this.plugin.settings.enableFloatingToc) return;
     const scroller = event.target as HTMLElement;
     const isEditor = scroller.classList?.contains("cm-scroller");
     if (!isEditor && !scroller.classList?.contains("markdown-preview-view")) return;
 
-    // 横スクロールは無視する
+    // 横スクロールは無視する。目次が無効の間も位置を覚え、有効に戻した直後の誤判定を防ぐ
     const previousTop = this.lastScrollTops.get(scroller) ?? 0;
     this.lastScrollTops.set(scroller, scroller.scrollTop);
-    if (previousTop === scroller.scrollTop) return;
+    if (previousTop === scroller.scrollTop || !this.plugin.settings.enableFloatingToc) return;
 
     // 表のセルや埋め込みノートなど、本文の内側にあるスクロール領域は対象外
     const root = isEditor ? scroller.parentElement : scroller;
@@ -109,9 +122,10 @@ export class FloatingToc {
     const now = Date.now();
     if (now < this.ignoreScrollUntil) return;
     const view = this.findView(scroller);
-    if (!view) return;
+    if (!view || now < (this.ignoreViewScrollUntil.get(view) ?? 0)) return;
 
     this.lastScrollAt = now;
+    this.pointerAtScroll = this.pointer;
     if (this.view !== view) this.hide();
     this.view = view;
     this.scroller = scroller;
@@ -137,11 +151,17 @@ export class FloatingToc {
 
   /**
    * 目次を消し、直後に起きる自動スクロール（入力への追従、開いたときやモード切り替え時の
-   * 位置の復元）でも表示しない。
+   * 位置の復元）でも表示しない。view を渡すと、そのペインだけを対象にする。
    */
-  suppress(): void {
+  suppress(view?: MarkdownView): void {
+    const until = Date.now() + AUTO_SCROLL_GRACE;
+    if (view) {
+      this.ignoreViewScrollUntil.set(view, until);
+      if (this.view === view) this.hide();
+      return;
+    }
     this.hide();
-    this.ignoreScrollUntil = Date.now() + AUTO_SCROLL_GRACE;
+    this.ignoreScrollUntil = until;
   }
 
   hide(): void {
@@ -196,9 +216,10 @@ export class FloatingToc {
 
     // 見出しをクリックしやすいよう、表示してから消えるまでは動かさない
     if (!this.panel.hasClass("is-visible")) this.place(host);
-    // getScroll は行番号を小数で返す。見出しへ移動した直後の端数を吸収するため、少し先の行で判定する
-    const topLine = view.currentMode.getScroll() + 1;
-    this.setCurrent(findCurrentHeadingIndex(headings.map((heading) => heading.position.start.line), topLine));
+    this.setCurrent(findCurrentHeadingIndex(
+      headings.map((heading) => heading.position.start.line),
+      view.currentMode.getScroll()
+    ));
     this.panel.addClass("is-visible");
   }
 
@@ -272,7 +293,7 @@ export class FloatingToc {
   }
 
   private handleWheel(event: WheelEvent): void {
-    if (this.pinned || !this.scroller || Date.now() - this.lastScrollAt >= SCROLL_CONTINUATION) return;
+    if (!this.scroller || Date.now() - this.lastScrollAt >= SCROLL_CONTINUATION) return;
     // 本文のスクロール中に目次がマウスの下へ現れても、本文のスクロールを途切れさせない
     event.preventDefault();
     const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE

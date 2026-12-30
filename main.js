@@ -249,6 +249,11 @@ function getFrontmatterLineCount(lines) {
   const end = lines.findIndex((line, index) => index > 0 && FRONTMATTER_END_PATTERN.test(line));
   return end + 1;
 }
+function selectionCoversFrontmatter(source, selectionLength) {
+  const lines = splitLines(source);
+  const lineCount = getFrontmatterLineCount(lines);
+  return lineCount > 0 && selectionLength >= lines.slice(0, lineCount).join("\n").length;
+}
 function findHeadings(lines, startLine = getFrontmatterLineCount(lines)) {
   var _a, _b, _c, _d, _e, _f, _g, _h;
   const headings = [];
@@ -633,6 +638,7 @@ var TimestampSuggest = class extends import_obsidian2.EditorSuggest {
 var import_obsidian3 = require("obsidian");
 var AUTO_SCROLL_GRACE = 500;
 var SCROLL_CONTINUATION = 300;
+var POINTER_MOVE_THRESHOLD = 5;
 var POINTER_GAP = 16;
 var PANE_MARGIN = 8;
 function placeNearPointer(pointer, pane, panel) {
@@ -646,7 +652,8 @@ function placeNearPointer(pointer, pane, panel) {
     top: Math.min(maxTop, Math.max(PANE_MARGIN, pointer.y - panel.height / 2))
   };
 }
-function findCurrentHeadingIndex(headingLines, topLine) {
+function findCurrentHeadingIndex(headingLines, scroll) {
+  const topLine = Math.round(scroll);
   let current = -1;
   for (let index = 0; index < headingLines.length && headingLines[index] <= topLine; index += 1) {
     current = index;
@@ -654,7 +661,8 @@ function findCurrentHeadingIndex(headingLines, topLine) {
   return current;
 }
 function formatHeadingLabel(heading, enableKakuyomuEmphasis) {
-  return stripNovelMarkup(heading, enableKakuyomuEmphasis).replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|==|`)(.+?)\1/g, "$2").replace(/\*(.+?)\*/g, "$1").trim();
+  const text = heading.replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+  return stripNovelMarkup(text, enableKakuyomuEmphasis).replace(/(\*\*|__|~~|==|`)(.+?)\1/g, "$2").replace(/\*(.+?)\*/g, "$1").trim();
 }
 var FloatingToc = class {
   constructor(plugin) {
@@ -668,26 +676,29 @@ var FloatingToc = class {
     this.updateFrame = null;
     this.lastScrollAt = 0;
     this.ignoreScrollUntil = 0;
+    this.ignoreViewScrollUntil = /* @__PURE__ */ new WeakMap();
     this.pinned = false;
     this.pointer = null;
+    /** 最後に本文がスクロールしたときのポインタの位置 */
+    this.pointerAtScroll = null;
     this.lastScrollTops = /* @__PURE__ */ new WeakMap();
     /** scroll はバブルしないため、ドキュメントのキャプチャ段階でまとめて受け取る。 */
     this.handleScroll = (event) => {
-      var _a, _b, _c, _d;
-      if (!this.plugin.settings.enableFloatingToc) return;
+      var _a, _b, _c, _d, _e;
       const scroller = event.target;
       const isEditor = (_a = scroller.classList) == null ? void 0 : _a.contains("cm-scroller");
       if (!isEditor && !((_b = scroller.classList) == null ? void 0 : _b.contains("markdown-preview-view"))) return;
       const previousTop = (_c = this.lastScrollTops.get(scroller)) != null ? _c : 0;
       this.lastScrollTops.set(scroller, scroller.scrollTop);
-      if (previousTop === scroller.scrollTop) return;
+      if (previousTop === scroller.scrollTop || !this.plugin.settings.enableFloatingToc) return;
       const root = isEditor ? scroller.parentElement : scroller;
       if ((_d = root == null ? void 0 : root.parentElement) == null ? void 0 : _d.closest(".cm-editor, .markdown-preview-view, .markdown-embed")) return;
       const now = Date.now();
       if (now < this.ignoreScrollUntil) return;
       const view = this.findView(scroller);
-      if (!view) return;
+      if (!view || now < ((_e = this.ignoreViewScrollUntil.get(view)) != null ? _e : 0)) return;
       this.lastScrollAt = now;
+      this.pointerAtScroll = this.pointer;
       if (this.view !== view) this.hide();
       this.view = view;
       this.scroller = scroller;
@@ -711,7 +722,9 @@ var FloatingToc = class {
     this.panel.addEventListener("click", (event) => this.handleClick(event));
     this.panel.addEventListener("wheel", (event) => this.handleWheel(event), { passive: false });
     this.panel.addEventListener("pointermove", (event) => {
-      if (event.pointerType === "touch" || Date.now() - this.lastScrollAt < SCROLL_CONTINUATION) return;
+      if (event.pointerType === "touch") return;
+      const origin = this.pointerAtScroll;
+      if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < POINTER_MOVE_THRESHOLD) return;
       this.pinned = true;
       this.clearHideTimer();
     });
@@ -723,11 +736,17 @@ var FloatingToc = class {
   }
   /**
    * 目次を消し、直後に起きる自動スクロール（入力への追従、開いたときやモード切り替え時の
-   * 位置の復元）でも表示しない。
+   * 位置の復元）でも表示しない。view を渡すと、そのペインだけを対象にする。
    */
-  suppress() {
+  suppress(view) {
+    const until = Date.now() + AUTO_SCROLL_GRACE;
+    if (view) {
+      this.ignoreViewScrollUntil.set(view, until);
+      if (this.view === view) this.hide();
+      return;
+    }
     this.hide();
-    this.ignoreScrollUntil = Date.now() + AUTO_SCROLL_GRACE;
+    this.ignoreScrollUntil = until;
   }
   hide() {
     this.clearHideTimer();
@@ -775,8 +794,10 @@ var FloatingToc = class {
     }
     if (this.headings !== headings) this.render(headings);
     if (!this.panel.hasClass("is-visible")) this.place(host);
-    const topLine = view.currentMode.getScroll() + 1;
-    this.setCurrent(findCurrentHeadingIndex(headings.map((heading) => heading.position.start.line), topLine));
+    this.setCurrent(findCurrentHeadingIndex(
+      headings.map((heading) => heading.position.start.line),
+      view.currentMode.getScroll()
+    ));
     this.panel.addClass("is-visible");
   }
   place(host) {
@@ -839,7 +860,7 @@ var FloatingToc = class {
     (_b = this.view) == null ? void 0 : _b.currentMode.applyScroll(heading.position.start.line);
   }
   handleWheel(event) {
-    if (this.pinned || !this.scroller || Date.now() - this.lastScrollAt >= SCROLL_CONTINUATION) return;
+    if (!this.scroller || Date.now() - this.lastScrollAt >= SCROLL_CONTINUATION) return;
     event.preventDefault();
     const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? this.scroller.clientHeight : 1;
     this.scroller.scrollTop += event.deltaY * unit;
@@ -976,7 +997,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
     observe(document);
     this.app.workspace.onLayoutReady(() => this.app.workspace.iterateAllLeaves((leaf) => observe(leaf.view.containerEl.ownerDocument)));
     this.registerEvent(this.app.workspace.on("window-open", (_win, win) => observe(win.document)));
-    this.registerEvent(this.app.workspace.on("editor-change", () => toc.suppress()));
+    this.registerEvent(this.app.workspace.on("editor-change", (_editor, info) => toc.suppress(info instanceof import_obsidian4.MarkdownView ? info : void 0)));
     this.registerEvent(this.app.workspace.on("file-open", () => toc.suppress()));
     this.registerEvent(this.app.workspace.on("layout-change", () => toc.suppress()));
   }
@@ -1082,8 +1103,9 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
     }
     const selectedText = view.editor.getSelection();
     const hasSelection = selectedText.length > 0;
-    const target = hasSelection ? selectedText : view.editor.getValue();
-    const startsAtTop = !hasSelection || view.editor.posToOffset(view.editor.getCursor("from")) === 0;
+    const source = view.editor.getValue();
+    const target = hasSelection ? selectedText : source;
+    const startsAtTop = !hasSelection || view.editor.posToOffset(view.editor.getCursor("from")) === 0 && selectionCoversFrontmatter(source, selectedText.length);
     const count = countNovelCharacters(target, this.getCountOptions(), startsAtTop);
     this.statusBarItem.setText(`${this.settings.countPrefix}${formatCount(count)}${this.settings.countSuffix}`);
     this.statusBarItem.show();

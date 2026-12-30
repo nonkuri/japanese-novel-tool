@@ -10,7 +10,7 @@ const { outputFiles } = await build({
   format: "esm",
   write: false
 });
-const { countNovelCharacters, getHeadingSectionRangeAtOffset, getHeadingSections } =
+const { countNovelCharacters, getHeadingSectionRangeAtOffset, getHeadingSections, selectionCoversFrontmatter } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
 
 const OPTIONS = { excludeWhitespace: true, excludeNewlines: true };
@@ -90,4 +90,15 @@ test("フロントマターを数えない設定では、先頭のfrontmatterだ
   assert.equal(countNovelCharacters("本文\n---\n続き\n---", options, true), 10);
   // 途中からの選択範囲は、区切り線で始まっていてもすべて数える
   assert.equal(countNovelCharacters("---\n続き\n---", options), 8);
+});
+
+test("選択範囲がfrontmatter全体を含むかを、ノート全文の区切りで判定する", () => {
+  const notClosed = "---\n冒頭\n----\n続き";
+  for (const end of ["---\n冒頭\n--", "---\n冒頭\n---", "---\n冒頭\n----", notClosed]) {
+    assert.equal(selectionCoversFrontmatter(notClosed, end.length), false, end);
+  }
+  const closed = "---\na: b\n---\n本文";
+  assert.equal(selectionCoversFrontmatter(closed, "---\na: b\n--".length), false);
+  assert.equal(selectionCoversFrontmatter(closed, "---\na: b\n---".length), true);
+  assert.equal(selectionCoversFrontmatter(closed, closed.length), true);
 });

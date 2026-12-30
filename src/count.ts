@@ -302,6 +302,16 @@ function getFrontmatterLineCount(lines: string[]): number {
   return end + 1;
 }
 
+/**
+ * ノートの先頭からの選択範囲が、frontmatter 全体を含むかどうか。
+ * 選択範囲だけで判定すると、「----」の途中までの選択などを閉じの --- と誤認する。
+ */
+export function selectionCoversFrontmatter(source: string, selectionLength: number): boolean {
+  const lines = splitLines(source);
+  const lineCount = getFrontmatterLineCount(lines);
+  return lineCount > 0 && selectionLength >= lines.slice(0, lineCount).join("\n").length;
+}
+
 /** ノート全文以外を渡すときは、startLine に 0 を指定して frontmatter の判定を省く。 */
 function findHeadings(lines: string[], startLine = getFrontmatterLineCount(lines)): Heading[] {
   const headings: Heading[] = [];

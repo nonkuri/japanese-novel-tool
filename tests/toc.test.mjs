@@ -23,15 +23,22 @@ test("表示の先頭行が属する見出しを返す", () => {
   const lines = [2, 10, 20];
   assert.equal(findCurrentHeadingIndex(lines, 0), -1);
   assert.equal(findCurrentHeadingIndex(lines, 2), 0);
-  assert.equal(findCurrentHeadingIndex(lines, 19.9), 1);
+  assert.equal(findCurrentHeadingIndex(lines, 19.4), 1);
+  // 見出しへ移動した直後の端数
+  assert.equal(findCurrentHeadingIndex(lines, 19.9), 2);
   assert.equal(findCurrentHeadingIndex(lines, 500), 2);
   assert.equal(findCurrentHeadingIndex([], 5), -1);
+  // 連続する見出しで、次の見出しを選ばない
+  assert.equal(findCurrentHeadingIndex([0, 1, 2], 0), 0);
+  assert.equal(findCurrentHeadingIndex([0, 1, 2], 0.9), 1);
 });
 
 test("目次の見出しからルビ・傍点・リンク・強調の記法を外す", () => {
   assert.equal(formatHeadingLabel("第一章　｜邂逅《かいこう》", true), "第一章　邂逅");
   assert.equal(formatHeadingLabel("試験《《段階》》", true), "試験段階");
   assert.equal(formatHeadingLabel("[[人物/花子|花子]]と[海](https://example.com)", true), "花子と海");
+  assert.equal(formatHeadingLabel("[[人物/花子|花子]]と月《つき》", true), "花子と月");
+  assert.equal(formatHeadingLabel("|はな子《はなこ》の章", true), "はな子の章");
   assert.equal(formatHeadingLabel("**序章** - *始まり*", true), "序章 - 始まり");
 });
 

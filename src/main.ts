@@ -9,7 +9,8 @@ import {
   getHeadingAncestorsFromHeadings,
   getHeadingSectionRangeAtOffset,
   getHeadingSections,
-  HeadingSection
+  HeadingSection,
+  selectionCoversFrontmatter
 } from "./count";
 import { parseNovelMarkup, removeNovelMarkup, scanNovelMarkup } from "./parser";
 import {
@@ -155,7 +156,8 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() =>
       this.app.workspace.iterateAllLeaves((leaf) => observe(leaf.view.containerEl.ownerDocument)));
     this.registerEvent(this.app.workspace.on("window-open", (_win, win) => observe(win.document)));
-    this.registerEvent(this.app.workspace.on("editor-change", () => toc.suppress()));
+    this.registerEvent(this.app.workspace.on("editor-change", (_editor, info) =>
+      toc.suppress(info instanceof MarkdownView ? info : undefined)));
     this.registerEvent(this.app.workspace.on("file-open", () => toc.suppress()));
     // 編集・閲覧モードの切り替え
     this.registerEvent(this.app.workspace.on("layout-change", () => toc.suppress()));
@@ -273,9 +275,13 @@ export default class JapaneseNovelToolPlugin extends Plugin {
 
     const selectedText = view.editor.getSelection();
     const hasSelection = selectedText.length > 0;
-    const target = hasSelection ? selectedText : view.editor.getValue();
+    const source = view.editor.getValue();
+    const target = hasSelection ? selectedText : source;
     // 全選択でも、選択していないときと同じ文字数にする
-    const startsAtTop = !hasSelection || view.editor.posToOffset(view.editor.getCursor("from")) === 0;
+    const startsAtTop = !hasSelection || (
+      view.editor.posToOffset(view.editor.getCursor("from")) === 0
+      && selectionCoversFrontmatter(source, selectedText.length)
+    );
     const count = countNovelCharacters(target, this.getCountOptions(), startsAtTop);
     this.statusBarItem.setText(`${this.settings.countPrefix}${formatCount(count)}${this.settings.countSuffix}`);
     this.statusBarItem.show();
