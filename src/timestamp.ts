@@ -77,10 +77,13 @@ export const TIMESTAMP_FORMATS: Record<TimestampKind, readonly TimestampFormat[]
   ]
 };
 
-/** カーソルより前の文字列が @now / @td / @tm で終わっていれば、その種類と位置を返す。 */
-export function findTimestampTrigger(textBeforeCursor: string): TimestampTrigger | null {
+/**
+ * カーソルより前の文字列が @now / @td / @tm で終わっていれば、その種類と位置を返す。
+ * @nowhere のように、カーソルの後ろへ単語が続くときは反応しない。
+ */
+export function findTimestampTrigger(textBeforeCursor: string, textAfterCursor = ""): TimestampTrigger | null {
   const match = TRIGGER_PATTERN.exec(textBeforeCursor);
-  if (!match) return null;
+  if (!match || /^[A-Za-z0-9_]/.test(textAfterCursor)) return null;
   const kind = match[1] as TimestampKind;
   return { kind, from: textBeforeCursor.length - kind.length - 1 };
 }

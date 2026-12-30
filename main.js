@@ -580,9 +580,9 @@ var TIMESTAMP_FORMATS = {
     { id: "am-pm", format: amPmTime }
   ]
 };
-function findTimestampTrigger(textBeforeCursor) {
+function findTimestampTrigger(textBeforeCursor, textAfterCursor = "") {
   const match = TRIGGER_PATTERN.exec(textBeforeCursor);
-  if (!match) return null;
+  if (!match || /^[A-Za-z0-9_]/.test(textAfterCursor)) return null;
   const kind = match[1];
   return { kind, from: textBeforeCursor.length - kind.length - 1 };
 }
@@ -605,7 +605,8 @@ var TimestampSuggest = class extends import_obsidian2.EditorSuggest {
   }
   onTrigger(cursor, editor) {
     if (!this.plugin.settings.enableTimestamp) return null;
-    const trigger = findTimestampTrigger(editor.getLine(cursor.line).slice(0, cursor.ch));
+    const line = editor.getLine(cursor.line);
+    const trigger = findTimestampTrigger(line.slice(0, cursor.ch), line.slice(cursor.ch));
     if (!trigger) return null;
     return { start: { line: cursor.line, ch: trigger.from }, end: cursor, query: trigger.kind };
   }
@@ -638,9 +639,10 @@ function placeNearPointer(pointer, pane, panel) {
   const maxLeft = Math.max(PANE_MARGIN, pane.width - panel.width - PANE_MARGIN);
   const maxTop = Math.max(PANE_MARGIN, pane.height - panel.height - PANE_MARGIN);
   const right = pointer.x + POINTER_GAP;
-  const left = right <= maxLeft ? right : pointer.x - POINTER_GAP - panel.width;
+  const left = pointer.x - POINTER_GAP - panel.width;
+  const widerSide = pointer.x < pane.width / 2 ? maxLeft : PANE_MARGIN;
   return {
-    left: Math.min(maxLeft, Math.max(PANE_MARGIN, left)),
+    left: right <= maxLeft ? right : left >= PANE_MARGIN ? left : widerSide,
     top: Math.min(maxTop, Math.max(PANE_MARGIN, pointer.y - panel.height / 2))
   };
 }
@@ -671,16 +673,16 @@ var FloatingToc = class {
     this.lastScrollTops = /* @__PURE__ */ new WeakMap();
     /** scroll はバブルしないため、ドキュメントのキャプチャ段階でまとめて受け取る。 */
     this.handleScroll = (event) => {
-      var _a, _b, _c;
+      var _a, _b, _c, _d;
       if (!this.plugin.settings.enableFloatingToc) return;
       const scroller = event.target;
       const isEditor = (_a = scroller.classList) == null ? void 0 : _a.contains("cm-scroller");
       if (!isEditor && !((_b = scroller.classList) == null ? void 0 : _b.contains("markdown-preview-view"))) return;
-      const previousTop = this.lastScrollTops.get(scroller);
+      const previousTop = (_c = this.lastScrollTops.get(scroller)) != null ? _c : 0;
       this.lastScrollTops.set(scroller, scroller.scrollTop);
       if (previousTop === scroller.scrollTop) return;
       const root = isEditor ? scroller.parentElement : scroller;
-      if ((_c = root == null ? void 0 : root.parentElement) == null ? void 0 : _c.closest(".cm-editor, .markdown-preview-view, .markdown-embed")) return;
+      if ((_d = root == null ? void 0 : root.parentElement) == null ? void 0 : _d.closest(".cm-editor, .markdown-preview-view, .markdown-embed")) return;
       const now = Date.now();
       if (now < this.ignoreScrollUntil) return;
       const view = this.findView(scroller);
@@ -699,8 +701,10 @@ var FloatingToc = class {
     };
     /** タッチ操作では指の下に目次が出てしまうため、位置を覚えない。 */
     this.handlePointer = (event) => {
-      var _a;
-      this.pointer = event.pointerType === "touch" ? null : { x: event.clientX, y: event.clientY, doc: (_a = event.target.ownerDocument) != null ? _a : document };
+      this.pointer = event.pointerType === "touch" ? null : { x: event.clientX, y: event.clientY, doc: event.currentTarget };
+    };
+    this.handlePointerLeave = () => {
+      this.pointer = null;
     };
     this.panel = createDiv({ cls: "jnt-toc", attr: { role: "navigation" } });
     this.panel.addEventListener("mousedown", (event) => event.preventDefault());
@@ -733,6 +737,11 @@ var FloatingToc = class {
     }
     this.pinned = false;
     this.panel.removeClass("is-visible");
+  }
+  /** 設定の変更を次の表示に反映する。 */
+  reset() {
+    this.hide();
+    this.headings = null;
   }
   destroy() {
     var _a;
@@ -868,6 +877,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
     this.registerEditorExtension(this.createHeadingCountExtension());
     this.registerEditorExtension(this.createRubyExtension());
     this.registerEditorExtension(this.createInvisiblesExtension());
+    this.registerEditorExtension(this.createSelectionCountExtension());
     this.registerEditorSuggest(new TimestampSuggest(this));
     this.registerFloatingToc();
     this.registerMarkdownPostProcessor((el, ctx) => {
@@ -936,7 +946,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
     var _a;
     await this.saveData(this.settings);
     this.applyStyleSettings();
-    (_a = this.floatingToc) == null ? void 0 : _a.hide();
+    (_a = this.floatingToc) == null ? void 0 : _a.reset();
     await this.refreshDisplays();
   }
   /** 選んだ形式を次回の先頭に出す。表示には影響しないため、保存だけ行う。 */
@@ -953,11 +963,15 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
   registerFloatingToc() {
     const toc = new FloatingToc(this);
     this.floatingToc = toc;
+    const observed = /* @__PURE__ */ new WeakSet();
     const observe = (doc) => {
+      if (observed.has(doc)) return;
+      observed.add(doc);
       const options = { capture: true, passive: true };
       this.registerDomEvent(doc, "scroll", toc.handleScroll, options);
       this.registerDomEvent(doc, "pointermove", toc.handlePointer, options);
       this.registerDomEvent(doc, "pointerdown", toc.handlePointer, options);
+      this.registerDomEvent(doc.documentElement, "pointerleave", toc.handlePointerLeave);
     };
     observe(document);
     this.app.workspace.onLayoutReady(() => this.app.workspace.iterateAllLeaves((leaf) => observe(leaf.view.containerEl.ownerDocument)));
@@ -988,15 +1002,26 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
     this.app.workspace.updateOptions();
     this.app.workspace.trigger("css-change");
   }
+  /** 選択範囲の変更は editor-change では通知されないため、エディタの更新から検知する。 */
+  createSelectionCountExtension() {
+    return import_view.EditorView.updateListener.of((update) => {
+      if (!update.selectionSet || update.docChanged) return;
+      if (update.startState.selection.main.empty && update.state.selection.main.empty) return;
+      this.scheduleCharacterCount(100);
+    });
+  }
   scheduleCharacterCountUpdate() {
     this.headingSectionCache.clear();
+    this.scheduleCharacterCount(1e3);
+  }
+  scheduleCharacterCount(delay) {
     if (this.characterCountTimer !== null) {
       window.clearTimeout(this.characterCountTimer);
     }
     this.characterCountTimer = window.setTimeout(() => {
       this.characterCountTimer = null;
       this.updateCharacterCount();
-    }, 1e3);
+    }, delay);
   }
   /** 分割時にどのペインを編集しているかを示すため、アクティブなリーフにクラスを付ける。 */
   updateActivePaneHighlight() {

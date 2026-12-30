@@ -25,6 +25,13 @@ test("入力途中・余分な文字・メールアドレスでは反応しな�
   }
 });
 
+test("カーソルの後ろに半角英数字が続くときは反応しない", () => {
+  assert.equal(findTimestampTrigger("@now", "here"), null);
+  assert.equal(findTimestampTrigger("@td", "1"), null);
+  assert.deepEqual(findTimestampTrigger("@now", "本文"), { kind: "now", from: 0 });
+  assert.deepEqual(findTimestampTrigger("@now", " here"), { kind: "now", from: 0 });
+});
+
 test("日時・日付・時刻を各形式で出力する", () => {
   const date = new Date(2026, 11, 31, 14, 5, 9);
   assert.deepEqual(texts("now", date), [

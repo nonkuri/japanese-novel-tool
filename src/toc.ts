@@ -16,7 +16,7 @@ interface Size {
 }
 
 /**
- * ポインタの右横（入らなければ左横）で、ペインからはみ出さない位置を返す。
+ * ポインタの右横（入らなければ左横）を優先し、ペインからはみ出さない位置を返す。
  * 座標はいずれもペインの左上が基準。
  */
 export function placeNearPointer(
@@ -27,9 +27,11 @@ export function placeNearPointer(
   const maxLeft = Math.max(PANE_MARGIN, pane.width - panel.width - PANE_MARGIN);
   const maxTop = Math.max(PANE_MARGIN, pane.height - panel.height - PANE_MARGIN);
   const right = pointer.x + POINTER_GAP;
-  const left = right <= maxLeft ? right : pointer.x - POINTER_GAP - panel.width;
+  const left = pointer.x - POINTER_GAP - panel.width;
+  // どちらにも入らなければ、広い側の端に寄せて重なりを減らす
+  const widerSide = pointer.x < pane.width / 2 ? maxLeft : PANE_MARGIN;
   return {
-    left: Math.min(maxLeft, Math.max(PANE_MARGIN, left)),
+    left: right <= maxLeft ? right : left >= PANE_MARGIN ? left : widerSide,
     top: Math.min(maxTop, Math.max(PANE_MARGIN, pointer.y - panel.height / 2))
   };
 }
@@ -96,7 +98,7 @@ export class FloatingToc {
     if (!isEditor && !scroller.classList?.contains("markdown-preview-view")) return;
 
     // 横スクロールは無視する
-    const previousTop = this.lastScrollTops.get(scroller);
+    const previousTop = this.lastScrollTops.get(scroller) ?? 0;
     this.lastScrollTops.set(scroller, scroller.scrollTop);
     if (previousTop === scroller.scrollTop) return;
 
@@ -126,7 +128,11 @@ export class FloatingToc {
   readonly handlePointer = (event: PointerEvent): void => {
     this.pointer = event.pointerType === "touch"
       ? null
-      : { x: event.clientX, y: event.clientY, doc: (event.target as Node).ownerDocument ?? document };
+      : { x: event.clientX, y: event.clientY, doc: event.currentTarget as Document };
+  };
+
+  readonly handlePointerLeave = (): void => {
+    this.pointer = null;
   };
 
   /**
@@ -146,6 +152,12 @@ export class FloatingToc {
     }
     this.pinned = false;
     this.panel.removeClass("is-visible");
+  }
+
+  /** 設定の変更を次の表示に反映する。 */
+  reset(): void {
+    this.hide();
+    this.headings = null;
   }
 
   destroy(): void {

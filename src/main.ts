@@ -44,6 +44,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     this.registerEditorExtension(this.createHeadingCountExtension());
     this.registerEditorExtension(this.createRubyExtension());
     this.registerEditorExtension(this.createInvisiblesExtension());
+    this.registerEditorExtension(this.createSelectionCountExtension());
     this.registerEditorSuggest(new TimestampSuggest(this));
     this.registerFloatingToc();
 
@@ -121,7 +122,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
   async saveSettingsAndRefresh(): Promise<void> {
     await this.saveData(this.settings);
     this.applyStyleSettings();
-    this.floatingToc?.hide();
+    this.floatingToc?.reset();
     await this.refreshDisplays();
   }
 
@@ -139,12 +140,16 @@ export default class JapaneseNovelToolPlugin extends Plugin {
   private registerFloatingToc(): void {
     const toc = new FloatingToc(this);
     this.floatingToc = toc;
-    // 同じ関数の重複登録はブラウザ側で無視されるため、登録済みかどうかは確認しない
+    const observed = new WeakSet<Document>();
     const observe = (doc: Document) => {
+      if (observed.has(doc)) return;
+      observed.add(doc);
       const options = { capture: true, passive: true };
       this.registerDomEvent(doc, "scroll", toc.handleScroll, options);
       this.registerDomEvent(doc, "pointermove", toc.handlePointer, options);
       this.registerDomEvent(doc, "pointerdown", toc.handlePointer, options);
+      // ウィンドウの外へ出たとき
+      this.registerDomEvent(doc.documentElement, "pointerleave", toc.handlePointerLeave);
     };
     observe(document);
     this.app.workspace.onLayoutReady(() =>
@@ -179,15 +184,29 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     this.app.workspace.trigger("css-change");
   }
 
+  /** 選択範囲の変更は editor-change では通知されないため、エディタの更新から検知する。 */
+  private createSelectionCountExtension() {
+    return EditorView.updateListener.of((update) => {
+      if (!update.selectionSet || update.docChanged) return;
+      // カーソル移動だけなら文字数は変わらないので、全文を数え直さない
+      if (update.startState.selection.main.empty && update.state.selection.main.empty) return;
+      this.scheduleCharacterCount(100);
+    });
+  }
+
   private scheduleCharacterCountUpdate(): void {
     this.headingSectionCache.clear();
+    this.scheduleCharacterCount(1000);
+  }
+
+  private scheduleCharacterCount(delay: number): void {
     if (this.characterCountTimer !== null) {
       window.clearTimeout(this.characterCountTimer);
     }
     this.characterCountTimer = window.setTimeout(() => {
       this.characterCountTimer = null;
       this.updateCharacterCount();
-    }, 1000);
+    }, delay);
   }
 
   /** 分割時にどのペインを編集しているかを示すため、アクティブなリーフにクラスを付ける。 */

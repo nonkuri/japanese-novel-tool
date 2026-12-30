@@ -133,12 +133,15 @@ body.jnt-highlight-active-line .cm-editor.cm-focused .cm-line.cm-activeLine {
   font-size: var(--font-ui-small);
   line-height: var(--line-height-tight);
   user-select: none;
+  /* visibility はフェードが終わるまで残るため、消え始めた時点で操作を受け付けなくする */
+  pointer-events: none;
   opacity: 0;
   visibility: hidden;
   transition: opacity 200ms ease, visibility 200ms;
 }
 
 .jnt-toc.is-visible {
+  pointer-events: auto;
   opacity: 1;
   visibility: visible;
 }

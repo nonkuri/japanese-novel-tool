@@ -43,6 +43,10 @@ test("ポインタの横に置き、ペインの端でははみ出さない", ()
   assert.deepEqual(place(700, 300), { left: 484, top: 150 });
   assert.deepEqual(place(300, 10), { left: 316, top: 8 });
   assert.deepEqual(place(300, 590), { left: 316, top: 292 });
+  // 左右どちらにも余白付きでは入らないときは、広い側の端に寄せる
+  const narrow = (x) => placeNearPointer({ x, y: 300 }, { width: 300, height: 600 }, { width: 180, height: 300 }).left;
+  assert.equal(narrow(100), 112);
+  assert.equal(narrow(200), 8);
   // ペインが狭く、左右どちらにも入らない場合
   assert.deepEqual(placeNearPointer({ x: 120, y: 100 }, { width: 240, height: 200 }, panel), { left: 8, top: 8 });
 });

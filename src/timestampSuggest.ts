@@ -21,7 +21,8 @@ export class TimestampSuggest extends EditorSuggest<TimestampSuggestion> {
 
   onTrigger(cursor: EditorPosition, editor: Editor): EditorSuggestTriggerInfo | null {
     if (!this.plugin.settings.enableTimestamp) return null;
-    const trigger = findTimestampTrigger(editor.getLine(cursor.line).slice(0, cursor.ch));
+    const line = editor.getLine(cursor.line);
+    const trigger = findTimestampTrigger(line.slice(0, cursor.ch), line.slice(cursor.ch));
     if (!trigger) return null;
     return { start: { line: cursor.line, ch: trigger.from }, end: cursor, query: trigger.kind };
   }

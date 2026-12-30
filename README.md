@@ -98,8 +98,8 @@ the arrow keys and press Enter; Esc leaves the text as typed.
 | `@tm` | The current time |
 
 The formats you picked most recently are listed first, separately for each input.
-The inputs also work right after Japanese text, but not right after half-width
-letters or digits, so email addresses are left alone.
+The inputs also work next to Japanese text, but not when half-width letters or
+digits touch them, so email addresses and words like `@nowhere` are left alone.
 
 ### Floating table of contents
 
@@ -266,7 +266,7 @@ Live Preview / Source modeでは、Obsidian標準の折り返し字下げによ�
 | `@tm` | 現在の時刻 | `14:05`、`14:05:09`、`14時05分`、`午後2時05分` |
 
 - 最近選んだ形式ほど候補の上に並びます。順番は `@now`・`@td`・`@tm` ごとに記憶します。
-- 日本語の直後でも使えます。メールアドレスのように、半角英数字の直後にある `@` には反応しません。
+- 日本語の直後や直前でも使えます。メールアドレスや `@nowhere` のように、前後に半角英数字が続くときは反応しません。
 
 ### フローティング目次
 
@@ -446,6 +446,7 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 - スクロール中だけ表示されるフローティング目次を追加。表示場所（ペインの隅・端の中央・マウスポインタの近く）と消えるまでの時間を設定できます
 - ノート先頭のフロントマター（プロパティ）の最後の行が見出しとして扱われ、見出し横の文字数やセクションのコピー範囲がずれる不具合を修正
 - 「フロントマターを数えない」設定を追加（既定はオン）。フロントマターのあるノートでは、ステータスバーの文字数がこれまでより少なくなります
+- テキストを選択・解除しても、編集するかノートを切り替えるまでステータスバーの文字数が変わらない不具合を修正
 
 ### [0.1.12] - 2026-12-26
 
