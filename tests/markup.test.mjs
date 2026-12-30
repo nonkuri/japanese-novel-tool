@@ -241,3 +241,37 @@ test("リンクの一部だけを選択してルビを除去しても、リン�
     assert.equal(before + removeSelectedNovelMarkup(before, selection, after, true) + after, expected, source);
   }
 });
+
+test("二重括弧の間を含め、どこからどこまで選択しても内部リンクのリンク先と区切りを保つ", () => {
+  for (const [target, rest] of [
+    ["[[人物/花子|", "花子]]と月《つき》"],
+    ["[[人物/花子|", "花子《はなこ》]]"],
+    ["[[月《つき》|", "月]]"],
+    ["[[月《つき》]]", "と星《ほし》"],
+    ["![[資料《原本》.png|", "100]]と月《つき》"],
+    ["[[人物/花子\\|", "花子]]と月《つき》"]
+  ]) {
+    const source = target + rest;
+    for (let from = 0; from < source.length; from++) {
+      for (let to = from + 1; to <= source.length; to++) {
+        const before = source.slice(0, from);
+        const selected = source.slice(from, to);
+        const after = source.slice(to);
+        const result = before + removeSelectedNovelMarkup(before, selected, after, true) + after;
+        assert.ok(result.startsWith(target), before + "«" + selected + "»" + after + " → " + result);
+      }
+    }
+  }
+});
+
+test("リンク先を保護しながら選択した表示名と本文のルビを除去する", () => {
+  for (const enabled of [true, false]) {
+    assert.equal(removeNovelMarkup("| [[人物\\|花子]]と月《つき》 |", enabled), "| [[人物\\|花子]]と月 |");
+    assert.equal(removeNovelMarkup("月《[[月]]》", enabled), "月《[[月]]》");
+    assert.equal(removeNovelMarkup("[[月《つき》]]と星《ほし》", enabled), "[[月《つき》]]と星");
+    assert.equal(removeSelectedNovelMarkup("[", "[人物/花子|花子]]と月《つき》", "", enabled), "[人物/花子|花子]]と月");
+    assert.equal(removeSelectedNovelMarkup("", "[[人物/花子|花子《はなこ》]", "]", enabled), "[[人物/花子|花子]");
+    assert.equal(removeSelectedNovelMarkup("[", "[月《つき》]]\n星《ほし》と[[人物|花子《はなこ》]", "]", enabled),
+      "[月《つき》]]\n星と[[人物|花子]");
+  }
+});

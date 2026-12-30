@@ -106,23 +106,22 @@ export function countLineDelta(oldLine: string, newLine: string, options: CountO
     return null;
   }
 
-  const counts: number[] = [];
-  for (const line of [oldLine.slice(quote.length), newLine.slice(quote.length)]) {
-    if (line.trim() === "" || CONTEXTUAL_CHARACTER_PATTERN.test(line) || NUMBERED_LIST_PATTERN.test(line)) {
-      return null;
-    }
-    const text = prepareTextForCount(line, options);
-    // 記号が残っていれば、｜ から次の行の《》へ続くルビかもしれない
-    if (options.excludeRuby && /[《》｜]/.test(text)) {
-      return null;
-    }
-    counts.push(text.length);
+  const lines = [oldLine.slice(quote.length), newLine.slice(quote.length)];
+  if (lines.some((line) => CONTEXTUAL_CHARACTER_PATTERN.test(line))) return null;
+
+  // 全文集計と同じ順序でルビ・傍点を外す。除去後に初めて空行や「1.」になることがある。
+  const [before, after] = options.excludeRuby
+    ? lines.map((line) => stripNovelMarkup(line, options.enableKakuyomuEmphasis))
+    : lines;
+  for (const text of [before, after]) {
+    if (text.trim() === "" || NUMBERED_LIST_PATTERN.test(text)) return null;
+    if (options.excludeRuby && /[《》｜]/.test(text)) return null;
   }
   // 記号だけの行の次では、Markdown制御文字と一緒に行頭の空白も除外される
-  if (options.excludeMarkdownControls && getIndent(oldLine) !== getIndent(newLine)) {
-    return null;
-  }
-  return counts[1] - counts[0];
+  if (options.excludeMarkdownControls && getIndent(before) !== getIndent(after)) return null;
+
+  const remaining = { ...options, excludeRuby: false };
+  return countNovelCharacters(after, remaining) - countNovelCharacters(before, remaining);
 }
 
 function getIndent(line: string): string {
@@ -168,8 +167,15 @@ export function createContextualLineTest(source: string, options: CountOptions):
 }
 
 function hasUnbalancedBrackets(line: string): boolean {
-  return /[[\]()]/.test(line)
-    && (line.split("[").length !== line.split("]").length || line.split("(").length !== line.split(")").length);
+  if (!/[[\]()]/.test(line)) return false;
+  // 「) ... (」のように個数が同じでも行内で対応しない括弧がある。
+  const expected: string[] = [];
+  for (const char of line) {
+    if (char === "[") expected.push("]");
+    else if (char === "(") expected.push(")");
+    else if ((char === "]" || char === ")") && expected.pop() !== char) return true;
+  }
+  return expected.length !== 0;
 }
 
 export function getHeadingSections(source: string, options: CountOptions): HeadingSection[] {

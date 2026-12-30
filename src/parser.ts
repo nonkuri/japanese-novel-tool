@@ -13,24 +13,44 @@ const LINK_TARGET_PATTERN = "\\[\\[[^\\[\\]|\\r\\n]*\\|(?=[^\\[\\]\\r\\n]*\\]\\]
 const RUBY_SCAN_REGEXP = new RegExp(LINK_TARGET_PATTERN + "|" + NOVEL_RUBY_REGEXP.source, "gm");
 const NOVEL_MARKUP_REGEXP = new RegExp(KAKUYOMU_EMPHASIS_REGEXP.source + "|" + RUBY_SCAN_REGEXP.source, "gm");
 
+type LinkTargets = Generator<{ from: number; to: number }, void>;
+
 type MarkupMatch = { from: number; to: number } & (
   | { type: "emphasis"; text: string }
   | { type: "ruby"; base: string; ruby: string; prefixLength: number }
 );
 
 // 両ビューで同じ順序で記法を消費し、傍点の内側にルビを重ねない。
-export function* scanNovelMarkup(input: string, enableKakuyomuEmphasis: boolean): IterableIterator<MarkupMatch> {
+export function* scanNovelMarkup(
+  input: string,
+  enableKakuyomuEmphasis: boolean,
+  targets?: LinkTargets
+): IterableIterator<MarkupMatch> {
   if (!input.includes("《")) return;
 
   const pattern = new RegExp(enableKakuyomuEmphasis ? NOVEL_MARKUP_REGEXP : RUBY_SCAN_REGEXP);
+  let target = targets?.next().value;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(input)) !== null) {
     const { body, base, ruby } = match.groups!;
+    if (body === undefined && base === undefined) continue; // リンク先と表示名の区切り
     const from = match.index;
     const to = pattern.lastIndex;
+    // 選択範囲の除去時は、リンク先の途中で始まる記法を無視し、表示名から再開する。
+    // リンク全体を親文字や傍点の本文として残せるときは外側の記法だけ除去できる。
+    if (targets && target) {
+      while (target && target.to <= from) target = targets.next().value;
+      if (target && target.from <= from) {
+        pattern.lastIndex = target.to;
+        continue;
+      }
+      const bodyEnd = body !== undefined ? to - 2 : from + base.length;
+      while (target && target.to <= bodyEnd) target = targets.next().value;
+      if (target && target.from < to) continue;
+    }
     if (body !== undefined) {
       yield { type: "emphasis", from, to, text: body };
-    } else if (base !== undefined) {
+    } else {
       const prefixLength = base.startsWith("|") || base.startsWith("｜") ? 1 : 0;
       yield { type: "ruby", from, to, base: base.slice(prefixLength), ruby, prefixLength };
     }
@@ -59,49 +79,40 @@ export function parseNovelMarkup(input: string, enableKakuyomuEmphasis: boolean)
   return tokens;
 }
 
-export function stripNovelMarkup(input: string, enableKakuyomuEmphasis: boolean): string {
-  return parseNovelMarkup(input, enableKakuyomuEmphasis)
-    .map((token) => {
-      if (token.type === "ruby") return token.base;
-      if (token.type === "emphasis") return token.text;
-      return token.text;
-    })
-    .join("");
+export function stripNovelMarkup(input: string, enableKakuyomuEmphasis: boolean, targets?: LinkTargets): string {
+  let result = "";
+  let start = 0;
+  for (const match of scanNovelMarkup(input, enableKakuyomuEmphasis, targets)) {
+    result += input.slice(start, match.from) + (match.type === "ruby" ? match.base : match.text);
+    start = match.to;
+  }
+  return result + input.slice(start);
+}
+
+/** リンク先と区切りの位置を、選択範囲の先頭を基準に返す。 */
+function* linkTargets(source: string, offset: number): LinkTargets {
+  const pattern = /\[\[[^\[\]|\r\n]*(?:\|(?=[^\[\]\r\n]*\]\])|\]\])/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(source)) !== null) {
+    yield { from: match.index - offset, to: pattern.lastIndex - offset };
+  }
 }
 
 export function removeNovelMarkup(input: string, enableKakuyomuEmphasis: boolean): string {
-  return stripNovelMarkup(input, enableKakuyomuEmphasis);
+  return removeSelectedNovelMarkup("", input, "", enableKakuyomuEmphasis);
 }
 
-/**
- * 選択範囲のルビと傍点を除去する。リンクの途中から、または途中まで選択していても、
- * [[リンク先|表示名]] のリンク先と区切りは変えない。before と after は同じ行の選択範囲の前後。
- */
+/** 選択の端が [[ や ]] の間でもリンク先を判定できるよう、両端の行を補ってから解析する。 */
 export function removeSelectedNovelMarkup(
   before: string,
   selection: string,
   after: string,
   enableKakuyomuEmphasis: boolean
 ): string {
-  const remove = (text: string): string => removeNovelMarkup(text, enableKakuyomuEmphasis);
-
-  // 選択範囲より前で [[ が開いている
-  let head = "";
-  if (/\[\[[^\[\]|\r\n]*$/.test(before)) {
-    head = /^[^\[\]|\r\n]*\|(?=[^\[\]\r\n]*\]\])/.exec(selection + after)?.[0] ?? "";
-    if (head.length >= selection.length) return selection;
-  }
-  const rest = selection.slice(head.length);
-
-  // 選択範囲の最後のリンクが、選択範囲より後ろで閉じている
-  const tail = /\[\[[^\[\]|\r\n]*(\|[^\[\]\r\n]*)?$/.exec(rest);
-  if (tail && /^[^\[\]\r\n]*\]\]/.test(after)) {
-    const aliasStart = tail[1] === undefined ? rest.length : rest.length - tail[1].length + 1;
-    if (tail[1] !== undefined || /^[^\]]*\|/.test(after)) {
-      return head + remove(rest.slice(0, tail.index)) + rest.slice(tail.index, aliasStart) + remove(rest.slice(aliasStart));
-    }
-  }
-  return head + remove(rest);
+  if (!selection.includes("《")) return selection;
+  const source = before + selection + after;
+  const targets = source.includes("[[") ? linkTargets(source, before.length) : undefined;
+  return stripNovelMarkup(selection, enableKakuyomuEmphasis, targets);
 }
 
 function isEmphasisAnnotation(annotation: string): boolean {

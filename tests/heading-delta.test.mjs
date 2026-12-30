@@ -67,3 +67,20 @@ test("前後の行で結果が変わりうる編集は、全体を数え直す",
     assert.equal(type(source, text, overrides).rebuilt, true, source);
   }
 });
+
+test("ルビ・傍点の除去後に番号付きリストや字下げになる行は前後の行も含めて数える", () => {
+  const controls = { excludeMarkdownControlsFromCount: true };
+  for (const prefix of ["《《1.》》", "《《1》》.", "｜1《いち》."]) {
+    assert.deepEqual(type("# 章\n" + prefix + "¦\n本文", " ", controls), { count: 2, rebuilt: true });
+    assert.deepEqual(type("# 章\n" + prefix + "¦\n本文", "次", controls), { count: 5, rebuilt: true });
+  }
+  assert.equal(type("# 章\n-\n《《¦本文》》", "　", { ...controls, excludeWhitespaceFromCount: false }).count, 2);
+  assert.equal(type("# 章\n-\n《《¦》》\n本文", "あ", { ...controls, excludeNewlinesFromCount: false }).count, 4);
+});
+
+test("括弧の数が一致しても、行内で閉じないリンクの途中は差分で数えない", () => {
+  const controls = { excludeMarkdownControlsFromCount: true };
+  assert.deepEqual(type("# 章\n1) [参照](\nhttps://example.com/¦\n) (注", "a", controls), { count: 6, rebuilt: true });
+  assert.equal(type("# 章\n]] [[人物/\n花¦子\n|表示]] [[", "あ", controls).rebuilt, true);
+  assert.equal(type("# 章\n[参照](url) と [[人物|名]]\n月《つ¦き》", "う", controls).rebuilt, false);
+});

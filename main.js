@@ -37,17 +37,29 @@ var KAKUYOMU_EMPHASIS_REGEXP = /《《(?<body>(?:[^《》\r\n\u2028\u2029]|《[^
 var LINK_TARGET_PATTERN = "\\[\\[[^\\[\\]|\\r\\n]*\\|(?=[^\\[\\]\\r\\n]*\\]\\])";
 var RUBY_SCAN_REGEXP = new RegExp(LINK_TARGET_PATTERN + "|" + NOVEL_RUBY_REGEXP.source, "gm");
 var NOVEL_MARKUP_REGEXP = new RegExp(KAKUYOMU_EMPHASIS_REGEXP.source + "|" + RUBY_SCAN_REGEXP.source, "gm");
-function* scanNovelMarkup(input, enableKakuyomuEmphasis) {
+function* scanNovelMarkup(input, enableKakuyomuEmphasis, targets) {
   if (!input.includes("\u300A")) return;
   const pattern = new RegExp(enableKakuyomuEmphasis ? NOVEL_MARKUP_REGEXP : RUBY_SCAN_REGEXP);
+  let target = targets == null ? void 0 : targets.next().value;
   let match;
   while ((match = pattern.exec(input)) !== null) {
     const { body, base, ruby } = match.groups;
+    if (body === void 0 && base === void 0) continue;
     const from = match.index;
     const to = pattern.lastIndex;
+    if (targets && target) {
+      while (target && target.to <= from) target = targets.next().value;
+      if (target && target.from <= from) {
+        pattern.lastIndex = target.to;
+        continue;
+      }
+      const bodyEnd = body !== void 0 ? to - 2 : from + base.length;
+      while (target && target.to <= bodyEnd) target = targets.next().value;
+      if (target && target.from < to) continue;
+    }
     if (body !== void 0) {
       yield { type: "emphasis", from, to, text: body };
-    } else if (base !== void 0) {
+    } else {
       const prefixLength = base.startsWith("|") || base.startsWith("\uFF5C") ? 1 : 0;
       yield { type: "ruby", from, to, base: base.slice(prefixLength), ruby, prefixLength };
     }
@@ -74,33 +86,27 @@ function parseNovelMarkup(input, enableKakuyomuEmphasis) {
   }
   return tokens;
 }
-function stripNovelMarkup(input, enableKakuyomuEmphasis) {
-  return parseNovelMarkup(input, enableKakuyomuEmphasis).map((token) => {
-    if (token.type === "ruby") return token.base;
-    if (token.type === "emphasis") return token.text;
-    return token.text;
-  }).join("");
+function stripNovelMarkup(input, enableKakuyomuEmphasis, targets) {
+  let result = "";
+  let start = 0;
+  for (const match of scanNovelMarkup(input, enableKakuyomuEmphasis, targets)) {
+    result += input.slice(start, match.from) + (match.type === "ruby" ? match.base : match.text);
+    start = match.to;
+  }
+  return result + input.slice(start);
 }
-function removeNovelMarkup(input, enableKakuyomuEmphasis) {
-  return stripNovelMarkup(input, enableKakuyomuEmphasis);
+function* linkTargets(source, offset) {
+  const pattern = /\[\[[^\[\]|\r\n]*(?:\|(?=[^\[\]\r\n]*\]\])|\]\])/g;
+  let match;
+  while ((match = pattern.exec(source)) !== null) {
+    yield { from: match.index - offset, to: pattern.lastIndex - offset };
+  }
 }
 function removeSelectedNovelMarkup(before, selection, after, enableKakuyomuEmphasis) {
-  var _a, _b;
-  const remove = (text) => removeNovelMarkup(text, enableKakuyomuEmphasis);
-  let head = "";
-  if (/\[\[[^\[\]|\r\n]*$/.test(before)) {
-    head = (_b = (_a = /^[^\[\]|\r\n]*\|(?=[^\[\]\r\n]*\]\])/.exec(selection + after)) == null ? void 0 : _a[0]) != null ? _b : "";
-    if (head.length >= selection.length) return selection;
-  }
-  const rest = selection.slice(head.length);
-  const tail = /\[\[[^\[\]|\r\n]*(\|[^\[\]\r\n]*)?$/.exec(rest);
-  if (tail && /^[^\[\]\r\n]*\]\]/.test(after)) {
-    const aliasStart = tail[1] === void 0 ? rest.length : rest.length - tail[1].length + 1;
-    if (tail[1] !== void 0 || /^[^\]]*\|/.test(after)) {
-      return head + remove(rest.slice(0, tail.index)) + rest.slice(tail.index, aliasStart) + remove(rest.slice(aliasStart));
-    }
-  }
-  return head + remove(rest);
+  if (!selection.includes("\u300A")) return selection;
+  const source = before + selection + after;
+  const targets = source.includes("[[") ? linkTargets(source, before.length) : void 0;
+  return stripNovelMarkup(selection, enableKakuyomuEmphasis, targets);
 }
 function isEmphasisAnnotation(annotation) {
   const chars = Array.from(annotation);
@@ -171,21 +177,16 @@ function countLineDelta(oldLine, newLine, options) {
   if (!newLine.startsWith(quote)) {
     return null;
   }
-  const counts = [];
-  for (const line of [oldLine.slice(quote.length), newLine.slice(quote.length)]) {
-    if (line.trim() === "" || CONTEXTUAL_CHARACTER_PATTERN.test(line) || NUMBERED_LIST_PATTERN.test(line)) {
-      return null;
-    }
-    const text = prepareTextForCount(line, options);
-    if (options.excludeRuby && /[《》｜]/.test(text)) {
-      return null;
-    }
-    counts.push(text.length);
+  const lines = [oldLine.slice(quote.length), newLine.slice(quote.length)];
+  if (lines.some((line) => CONTEXTUAL_CHARACTER_PATTERN.test(line))) return null;
+  const [before, after] = options.excludeRuby ? lines.map((line) => stripNovelMarkup(line, options.enableKakuyomuEmphasis)) : lines;
+  for (const text of [before, after]) {
+    if (text.trim() === "" || NUMBERED_LIST_PATTERN.test(text)) return null;
+    if (options.excludeRuby && /[《》｜]/.test(text)) return null;
   }
-  if (options.excludeMarkdownControls && getIndent(oldLine) !== getIndent(newLine)) {
-    return null;
-  }
-  return counts[1] - counts[0];
+  if (options.excludeMarkdownControls && getIndent(before) !== getIndent(after)) return null;
+  const remaining = { ...options, excludeRuby: false };
+  return countNovelCharacters(after, remaining) - countNovelCharacters(before, remaining);
 }
 function getIndent(line) {
   var _a, _b;
@@ -217,7 +218,14 @@ function createContextualLineTest(source, options) {
   return (line) => contextual.has(line) || commentStart >= 0 && line >= commentStart && line <= commentEnd;
 }
 function hasUnbalancedBrackets(line) {
-  return /[[\]()]/.test(line) && (line.split("[").length !== line.split("]").length || line.split("(").length !== line.split(")").length);
+  if (!/[[\]()]/.test(line)) return false;
+  const expected = [];
+  for (const char of line) {
+    if (char === "[") expected.push("]");
+    else if (char === "(") expected.push(")");
+    else if ((char === "]" || char === ")") && expected.pop() !== char) return true;
+  }
+  return expected.length !== 0;
 }
 function getHeadingSections(source, options) {
   const lines = splitLines(source);

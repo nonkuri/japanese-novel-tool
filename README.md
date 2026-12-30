@@ -78,7 +78,7 @@ when markup is excluded.
 | --- | --- |
 | `Insert ruby` | Wraps the selection as `｜selection《》`. With no selection, inserts `｜《》`. |
 | `Insert emphasis marks` | Adds emphasis markup to the selection, in the format chosen in the settings. |
-| `Remove ruby and emphasis marks from selection` | Strips ruby and emphasis markup from the selection, leaving the base text. |
+| `Remove ruby and emphasis marks from selection` | Strips ruby and emphasis markup from the selection, preserving the base text and internal link targets. |
 | `Copy current section (with heading)` | Copies the heading section the cursor is in, including the heading line, to the clipboard. Nested sub-sections are included. |
 | `Copy current section (without heading)` | The same, but excludes the heading line itself. |
 
@@ -287,7 +287,7 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 | ----------------------------------------------- | ----------------------------------------- |
 | `Insert ruby`                                   | 選択範囲を `｜選択範囲《》` で囲みます。未選択時は `｜《》` を挿入します。 |
 | `Insert emphasis marks`                         | 設定した形式で選択範囲に傍点記法を挿入します。                   |
-| `Remove ruby and emphasis marks from selection` | 選択範囲からルビ/傍点記法を取り除き、本文だけにします。              |
+| `Remove ruby and emphasis marks from selection` | 選択範囲のルビ・傍点を取り除きます。内部リンクのリンク先は保持し、表示名の記法は取り除きます。              |
 | `Copy current section (with heading)`           | カーソルが属する見出しセクションを、見出し行を含めてクリップボードにコピーします。配下の小見出しも含みます。 |
 | `Copy current section (without heading)`        | 同上ですが、カーソルが属する見出し行だけを除いてコピーします。配下の小見出しは含みます。 |
 
@@ -447,8 +447,8 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 - ノート先頭のフロントマター（プロパティ）の最後の行が見出しとして扱われ、見出し横の文字数やセクションのコピー範囲がずれる不具合を修正
 - 「フロントマターを数えない」設定を追加（既定はオン）。フロントマターのあるノートでは、ステータスバーの文字数がこれまでより少なくなります
 - テキストを選択・解除しても、編集するかノートを切り替えるまでステータスバーの文字数が変わらない不具合を修正
-- `[[人物/花子|花子]]と月《つき》` のように、表示名を付けたリンクとルビが同じ行にあると、ライブプレビューでルビが余分な範囲に付く不具合を修正。同じ行でルビと傍点の除去を行うと、リンクの一部だけを選択した場合も含めてリンクの `|` が消える不具合と、文字数のずれも修正
-- ルビの読み・コメント・リンク先などを編集したときに、数えないはずの文字が見出し横の文字数に加算・減算される不具合を修正
+- `[[人物/花子|花子]]と月《つき》` のように、表示名を付けたリンクとルビが同じ行にあると、ライブプレビューでルビが余分な範囲に付く不具合を修正。同じ行でルビと傍点の除去を行うと、リンクの一部だけを選択した場合も含めてリンクの `|` が消える不具合と、文字数のずれも修正。表示名がない内部リンクでもリンク先を保持します
+- ルビの読み・コメント・リンク先などを編集したときに、数えないはずの文字が見出し横の文字数に加算・減算される不具合を修正。Markdown制御文字を除外する場合の、傍点付きの番号や複数行リンクの集計も修正
 
 ### [0.1.12] - 2026-12-26
 
