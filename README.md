@@ -3,7 +3,8 @@
 An Obsidian plugin for writing novels in Japanese. It renders Japanese paragraph
 indentation correctly, displays ruby (furigana) and emphasis dots written in the
 Kakuyomu / Aozora Bunko / Narou notations, and counts characters the way Japanese
-prose is usually counted.
+prose is usually counted. It also inserts timestamps and shows a floating table of
+contents while you scroll.
 
 **日本語のドキュメントは [こちら](#日本語) にあります。**
 
@@ -97,23 +98,37 @@ the arrow keys and press Enter; Esc leaves the text as typed.
 | `@tm` | The current time |
 
 The formats you picked most recently are listed first, separately for each input.
+The inputs also work right after Japanese text, but not right after half-width
+letters or digits, so email addresses are left alone.
 
 ### Floating table of contents
 
 While you scroll a note, its headings appear on top of the text with the current one
 marked, in both the editor and Reading view. The list disappears shortly after you
 stop scrolling. Move the mouse over it to keep it open, and click a heading to jump
-there; the cursor stays where it was. Scrolling caused by typing does not open it.
+there; the text cursor stays where it was.
+
+By default the list appears at the top right of the pane. It can also appear in
+another corner, halfway down either side, or next to the mouse pointer. In the last
+case it stays where it first appeared until it closes, and falls back to the top
+right when the pointer is outside the pane or you scroll by touch.
+
+It does not open in notes without headings, or for scrolling caused by typing,
+opening a note, or switching between editing and reading.
 
 ### Character count
 
 Characters are counted rather than words. The count is shown in the status bar, and
 optionally next to each heading for the section it introduces. By default whitespace,
-line breaks, ruby and emphasis control characters, Obsidian callouts, and Markdown
-comments are excluded from the count.
+line breaks, ruby and emphasis control characters, Obsidian callouts, Markdown
+comments, and frontmatter (properties) are excluded from the count.
 
 When callout exclusion is enabled, editing a callout's title or body also leaves
 the per-heading count unchanged. Ordinary blockquotes are still counted.
+
+When text is selected, the status bar counts only the selection. Selecting the whole
+note gives the same count as selecting nothing. If you select just part of the
+frontmatter in Source mode, that part is counted.
 
 ## Settings
 
@@ -125,8 +140,8 @@ The settings tab is grouped into seven sections:
   set the ruby size ratio, and pick the format and character used when inserting
   emphasis dots
 - **Timestamps** — turn the `@now` / `@td` / `@tm` suggestions on or off
-- **Floating table of contents** — turn it on or off, choose one of six positions,
-  and set how long it stays after scrolling stops
+- **Floating table of contents** — turn it on or off, choose one of six fixed
+  positions or next to the mouse pointer, and set how long it stays after scrolling stops
 - **Active pane** — outline the pane you are editing in, highlight the line the
   cursor is on, pick the accent color, and optionally limit all of this to split
   layouts
@@ -138,8 +153,9 @@ The Japanese section below documents every option with its default value.
 ## Privacy
 
 This plugin makes no network requests. It reads notes only through the Obsidian API
-in order to count characters and render markup, and it stores nothing but its own
-settings. The two "Copy current section" commands write to the system clipboard when
+in order to count characters, render markup, and list headings, and it stores
+nothing but its own settings, which include the timestamp formats you picked
+recently. The two "Copy current section" commands write to the system clipboard when
 you run them; the plugin never reads the clipboard.
 
 ## License
@@ -257,8 +273,10 @@ Live Preview / Source modeでは、Obsidian標準の折り返し字下げによ�
 ノートをスクロールしている間だけ、見出しの一覧を本文に重ねて表示し、現在位置の見出しを強調します。スクロールを止めると自動で消えます。Live Preview / Source mode / Reading viewのいずれでも使えます。
 
 - 目次の上でマウスを動かすと、離れるまで表示したままになります。
-- 見出しをクリックするとその位置へ移動します。カーソルの位置は変わりません。
-- 文字の入力に伴う自動スクロールでは表示しません。
+- 見出しをクリックするとその位置へ移動します。文字カーソルの位置は変わりません。
+- 表示場所は、右上（既定）・右中央・右下・左上・左中央・左下・マウスポインタの近くから選べます。
+- 「マウスポインタの近く」では、スクロールを始めたときのポインタの横に表示し、消えるまで動きません。ポインタがペインの外にあるときやタッチ操作のときは、右上に表示します。
+- 文字の入力、ノートを開いたとき、編集とReading viewの切り替えに伴う自動スクロールでは表示しません。
 - 見出しのないノートでは表示しません。
 
 ## コマンド
@@ -324,7 +342,7 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 | 設定 | 既定値 | 説明 |
 | --- | --- | --- |
 | スクロール中に目次を表示 | オン | スクロールしている間だけ目次を表示します。 |
-| 目次の表示場所 | 右上 | 右上・右中央・右下・左上・左中央・左下から選べます。 |
+| 目次の表示場所 | 右上 | 右上・右中央・右下・左上・左中央・左下・マウスポインタの近くから選べます。 |
 | 目次が消えるまでの時間 | `1.5` | スクロールを止めてから消えるまでの秒数です。`0.5`〜`5` を指定できます。 |
 
 ### アクティブなペイン
@@ -352,6 +370,7 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 | ルビと傍点の記法を数えない         | オン   | ルビや傍点の制御文字を除外し、本文部分を数えます。           |
 | ObsidianのCalloutを数えない | オン   | Calloutブロックを文字数から除外します。             |
 | Markdownコメントを数えない     | オン   | `%% コメント %%` を文字数から除外します。           |
+| フロントマターを数えない          | オン   | ノート先頭のフロントマター（プロパティ）を文字数から除外します。    |
 | 見出しを文字数から除外           | オフ   | 見出し行を文字数から除外します。                    |
 | Markdown制御文字を除外       | オフ   | 見出し記号、強調記号、リンク記法などを表示に近い形で数えます。     |
 
@@ -366,6 +385,11 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 - ルビ/傍点の制御文字
 - Obsidian Callout
 - Markdownコメント
+- フロントマター（プロパティ）
+
+テキストを選択しているときは、ステータスバーに選択範囲の文字数だけを表示します。ノート全体を選択した場合は、選択していないときと同じ文字数になります。Source modeでフロントマターの一部だけを選択した場合は、その部分を数えます。
+
+「フロントマターを数えない」をオフにすると、プロパティ名と値、前後の `---` もステータスバーの文字数に含めます。見出し横の文字数には、設定にかかわらず含まれません。
 
 見出し横のセクション文字数は、次の同じ階層または上位階層の見出しまでを対象にします。
 
@@ -419,8 +443,9 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 ### [Unreleased]
 
 - `@now`（現在の日時）・`@td`（今日の日付）・`@tm`（現在の時刻）を入力し、形式を選んで挿入するタイムスタンプ機能を追加。最近選んだ形式を優先して表示します
-- スクロール中だけ表示されるフローティング目次を追加。表示場所と消えるまでの時間を設定できます
-- ノート先頭のfrontmatter（プロパティ）の最後の行が見出しとして扱われ、見出し横の文字数やセクションのコピー範囲がずれる不具合を修正
+- スクロール中だけ表示されるフローティング目次を追加。表示場所（ペインの隅・端の中央・マウスポインタの近く）と消えるまでの時間を設定できます
+- ノート先頭のフロントマター（プロパティ）の最後の行が見出しとして扱われ、見出し横の文字数やセクションのコピー範囲がずれる不具合を修正
+- 「フロントマターを数えない」設定を追加（既定はオン）。フロントマターのあるノートでは、ステータスバーの文字数がこれまでより少なくなります
 
 ### [0.1.12] - 2026-12-26
 

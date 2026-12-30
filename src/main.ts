@@ -140,14 +140,20 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     const toc = new FloatingToc(this);
     this.floatingToc = toc;
     // 同じ関数の重複登録はブラウザ側で無視されるため、登録済みかどうかは確認しない
-    const observe = (doc: Document) =>
-      this.registerDomEvent(doc, "scroll", toc.handleScroll, { capture: true, passive: true });
+    const observe = (doc: Document) => {
+      const options = { capture: true, passive: true };
+      this.registerDomEvent(doc, "scroll", toc.handleScroll, options);
+      this.registerDomEvent(doc, "pointermove", toc.handlePointer, options);
+      this.registerDomEvent(doc, "pointerdown", toc.handlePointer, options);
+    };
     observe(document);
     this.app.workspace.onLayoutReady(() =>
       this.app.workspace.iterateAllLeaves((leaf) => observe(leaf.view.containerEl.ownerDocument)));
     this.registerEvent(this.app.workspace.on("window-open", (_win, win) => observe(win.document)));
     this.registerEvent(this.app.workspace.on("editor-change", () => toc.suppress()));
     this.registerEvent(this.app.workspace.on("file-open", () => toc.suppress()));
+    // 編集・閲覧モードの切り替え
+    this.registerEvent(this.app.workspace.on("layout-change", () => toc.suppress()));
   }
 
   private applyStyleSettings(): void {
@@ -249,7 +255,9 @@ export default class JapaneseNovelToolPlugin extends Plugin {
     const selectedText = view.editor.getSelection();
     const hasSelection = selectedText.length > 0;
     const target = hasSelection ? selectedText : view.editor.getValue();
-    const count = countNovelCharacters(target, this.getCountOptions(), !hasSelection);
+    // 全選択でも、選択していないときと同じ文字数にする
+    const startsAtTop = !hasSelection || view.editor.posToOffset(view.editor.getCursor("from")) === 0;
+    const count = countNovelCharacters(target, this.getCountOptions(), startsAtTop);
     this.statusBarItem.setText(`${this.settings.countPrefix}${formatCount(count)}${this.settings.countSuffix}`);
     this.statusBarItem.show();
   }
@@ -694,6 +702,7 @@ export default class JapaneseNovelToolPlugin extends Plugin {
       excludeRuby: this.settings.excludeRubyFromCount,
       excludeCallouts: this.settings.excludeCalloutsFromCount,
       excludeComments: this.settings.excludeCommentsFromCount,
+      excludeFrontmatter: this.settings.excludeFrontmatterFromCount,
       excludeHeadings: this.settings.excludeHeadingsFromCount,
       excludeMarkdownControls: this.settings.excludeMarkdownControlsFromCount,
       enableKakuyomuEmphasis: this.settings.enableKakuyomuEmphasis

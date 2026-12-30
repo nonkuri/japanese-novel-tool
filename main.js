@@ -103,16 +103,20 @@ var FRONTMATTER_END_PATTERN = /^---[ \t]*$/;
 var FENCE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})/;
 var CALLOUT_START_PATTERN = /^[ \t]*>[ \t]*\[![^\]]+\]/i;
 var BLOCKQUOTE_PATTERN = /^[ \t]*>/;
-function countNovelCharacters(markdown, options, isWholeDocument = false) {
-  return prepareTextForCount(markdown, options, isWholeDocument).length;
+function countNovelCharacters(markdown, options, startsAtTop = false) {
+  return prepareTextForCount(markdown, options, startsAtTop).length;
 }
-function prepareTextForCount(source, options, isWholeDocument = false) {
-  if (isWholeDocument && options.excludeHeadings) {
+function prepareTextForCount(source, options, startsAtTop = false) {
+  if (startsAtTop && (options.excludeFrontmatter || options.excludeHeadings)) {
     const lines = splitLines(source);
     const bodyStart = getFrontmatterLineCount(lines);
     if (bodyStart > 0) {
+      const body = prepareTextForCount(lines.slice(bodyStart).join("\n"), options);
+      if (options.excludeFrontmatter) {
+        return body;
+      }
       const frontmatter = lines.slice(0, bodyStart).join("\n") + (bodyStart < lines.length ? "\n" : "");
-      return prepareTextForCount(frontmatter, { ...options, excludeHeadings: false }) + prepareTextForCount(lines.slice(bodyStart).join("\n"), options);
+      return prepareTextForCount(frontmatter, { ...options, excludeHeadings: false }) + body;
     }
   }
   let text = source;
@@ -340,7 +344,8 @@ var FLOATING_TOC_POSITIONS = {
   "bottom-right": "\u53F3\u4E0B",
   "top-left": "\u5DE6\u4E0A",
   "middle-left": "\u5DE6\u4E2D\u592E",
-  "bottom-left": "\u5DE6\u4E0B"
+  "bottom-left": "\u5DE6\u4E0B",
+  pointer: "\u30DE\u30A6\u30B9\u30DD\u30A4\u30F3\u30BF\u306E\u8FD1\u304F"
 };
 var DEFAULT_SETTINGS = {
   enableIndentation: true,
@@ -372,6 +377,7 @@ var DEFAULT_SETTINGS = {
   excludeRubyFromCount: true,
   excludeCalloutsFromCount: true,
   excludeCommentsFromCount: true,
+  excludeFrontmatterFromCount: true,
   excludeHeadingsFromCount: false,
   excludeMarkdownControlsFromCount: false
 };
@@ -432,7 +438,7 @@ var JapaneseNovelToolSettingTab = class extends import_obsidian.PluginSettingTab
       this.plugin.settings.enableFloatingToc = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u76EE\u6B21\u306E\u8868\u793A\u5834\u6240").setDesc("\u30DA\u30A4\u30F3\u306E\u4E2D\u3067\u76EE\u6B21\u3092\u8868\u793A\u3059\u308B\u4F4D\u7F6E\u3067\u3059\u3002").addDropdown((dropdown) => dropdown.addOptions(FLOATING_TOC_POSITIONS).setValue(this.plugin.settings.floatingTocPosition).onChange(async (value) => {
+    new import_obsidian.Setting(containerEl).setName("\u76EE\u6B21\u306E\u8868\u793A\u5834\u6240").setDesc("\u30DA\u30A4\u30F3\u306E\u4E2D\u3067\u76EE\u6B21\u3092\u8868\u793A\u3059\u308B\u4F4D\u7F6E\u3067\u3059\u3002\u300C\u30DE\u30A6\u30B9\u30DD\u30A4\u30F3\u30BF\u306E\u8FD1\u304F\u300D\u3067\u306F\u3001\u30DD\u30A4\u30F3\u30BF\u304C\u30DA\u30A4\u30F3\u306E\u5916\u306B\u3042\u308B\u3068\u304D\u3084\u30BF\u30C3\u30C1\u64CD\u4F5C\u306E\u3068\u304D\u306F\u53F3\u4E0A\u306B\u8868\u793A\u3057\u307E\u3059\u3002").addDropdown((dropdown) => dropdown.addOptions(FLOATING_TOC_POSITIONS).setValue(this.plugin.settings.floatingTocPosition).onChange(async (value) => {
       this.plugin.settings.floatingTocPosition = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
@@ -497,6 +503,7 @@ var JapaneseNovelToolSettingTab = class extends import_obsidian.PluginSettingTab
     this.addCountToggle("\u30EB\u30D3\u3068\u508D\u70B9\u306E\u8A18\u6CD5\u3092\u6570\u3048\u306A\u3044", "excludeRubyFromCount");
     this.addCountToggle("Obsidian\u306ECallout\u3092\u6570\u3048\u306A\u3044", "excludeCalloutsFromCount");
     this.addCountToggle("Markdown\u30B3\u30E1\u30F3\u30C8\u3092\u6570\u3048\u306A\u3044", "excludeCommentsFromCount");
+    this.addCountToggle("\u30D5\u30ED\u30F3\u30C8\u30DE\u30BF\u30FC\u3092\u6570\u3048\u306A\u3044", "excludeFrontmatterFromCount");
     new import_obsidian.Setting(containerEl).setName("\u898B\u51FA\u3057\u3092\u6587\u5B57\u6570\u304B\u3089\u9664\u5916").setDesc("# \u898B\u51FA\u3057\u884C\u5168\u4F53\u3092\u6587\u5B57\u6570\u306B\u542B\u3081\u307E\u305B\u3093\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.excludeHeadingsFromCount).onChange(async (value) => {
       this.plugin.settings.excludeHeadingsFromCount = value;
       await this.plugin.saveSettingsAndRefresh();
@@ -625,6 +632,18 @@ var TimestampSuggest = class extends import_obsidian2.EditorSuggest {
 var import_obsidian3 = require("obsidian");
 var AUTO_SCROLL_GRACE = 500;
 var SCROLL_CONTINUATION = 300;
+var POINTER_GAP = 16;
+var PANE_MARGIN = 8;
+function placeNearPointer(pointer, pane, panel) {
+  const maxLeft = Math.max(PANE_MARGIN, pane.width - panel.width - PANE_MARGIN);
+  const maxTop = Math.max(PANE_MARGIN, pane.height - panel.height - PANE_MARGIN);
+  const right = pointer.x + POINTER_GAP;
+  const left = right <= maxLeft ? right : pointer.x - POINTER_GAP - panel.width;
+  return {
+    left: Math.min(maxLeft, Math.max(PANE_MARGIN, left)),
+    top: Math.min(maxTop, Math.max(PANE_MARGIN, pointer.y - panel.height / 2))
+  };
+}
 function findCurrentHeadingIndex(headingLines, topLine) {
   let current = -1;
   for (let index = 0; index < headingLines.length && headingLines[index] <= topLine; index += 1) {
@@ -648,6 +667,7 @@ var FloatingToc = class {
     this.lastScrollAt = 0;
     this.ignoreScrollUntil = 0;
     this.pinned = false;
+    this.pointer = null;
     this.lastScrollTops = /* @__PURE__ */ new WeakMap();
     /** scroll はバブルしないため、ドキュメントのキャプチャ段階でまとめて受け取る。 */
     this.handleScroll = (event) => {
@@ -677,6 +697,11 @@ var FloatingToc = class {
         });
       }
     };
+    /** タッチ操作では指の下に目次が出てしまうため、位置を覚えない。 */
+    this.handlePointer = (event) => {
+      var _a;
+      this.pointer = event.pointerType === "touch" ? null : { x: event.clientX, y: event.clientY, doc: (_a = event.target.ownerDocument) != null ? _a : document };
+    };
     this.panel = createDiv({ cls: "jnt-toc", attr: { role: "navigation" } });
     this.panel.addEventListener("mousedown", (event) => event.preventDefault());
     this.panel.addEventListener("click", (event) => this.handleClick(event));
@@ -692,7 +717,10 @@ var FloatingToc = class {
       this.scheduleHide();
     });
   }
-  /** 目次を消し、直後に起きる自動スクロール（入力への追従、開いたときの位置の復元）でも表示しない。 */
+  /**
+   * 目次を消し、直後に起きる自動スクロール（入力への追従、開いたときやモード切り替え時の
+   * 位置の復元）でも表示しない。
+   */
   suppress() {
     this.hide();
     this.ignoreScrollUntil = Date.now() + AUTO_SCROLL_GRACE;
@@ -737,10 +765,33 @@ var FloatingToc = class {
       host.appendChild(this.panel);
     }
     if (this.headings !== headings) this.render(headings);
-    this.panel.dataset.position = this.plugin.settings.floatingTocPosition;
+    if (!this.panel.hasClass("is-visible")) this.place(host);
     const topLine = view.currentMode.getScroll() + 1;
     this.setCurrent(findCurrentHeadingIndex(headings.map((heading) => heading.position.start.line), topLine));
     this.panel.addClass("is-visible");
+  }
+  place(host) {
+    const { floatingTocPosition } = this.plugin.settings;
+    this.panel.style.removeProperty("left");
+    this.panel.style.removeProperty("top");
+    if (floatingTocPosition !== "pointer") {
+      this.panel.dataset.position = floatingTocPosition;
+      return;
+    }
+    const rect = host.getBoundingClientRect();
+    const pointer = this.pointer;
+    if (!pointer || pointer.doc !== host.ownerDocument || pointer.x < rect.left || pointer.x > rect.right || pointer.y < rect.top || pointer.y > rect.bottom) {
+      this.panel.dataset.position = "top-right";
+      return;
+    }
+    this.panel.dataset.position = "pointer";
+    const { left, top } = placeNearPointer(
+      { x: pointer.x - rect.left, y: pointer.y - rect.top },
+      rect,
+      { width: this.panel.offsetWidth, height: this.panel.offsetHeight }
+    );
+    this.panel.style.left = `${left}px`;
+    this.panel.style.top = `${top}px`;
   }
   render(headings) {
     const minLevel = Math.min(...headings.map((heading) => heading.level));
@@ -902,12 +953,18 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
   registerFloatingToc() {
     const toc = new FloatingToc(this);
     this.floatingToc = toc;
-    const observe = (doc) => this.registerDomEvent(doc, "scroll", toc.handleScroll, { capture: true, passive: true });
+    const observe = (doc) => {
+      const options = { capture: true, passive: true };
+      this.registerDomEvent(doc, "scroll", toc.handleScroll, options);
+      this.registerDomEvent(doc, "pointermove", toc.handlePointer, options);
+      this.registerDomEvent(doc, "pointerdown", toc.handlePointer, options);
+    };
     observe(document);
     this.app.workspace.onLayoutReady(() => this.app.workspace.iterateAllLeaves((leaf) => observe(leaf.view.containerEl.ownerDocument)));
     this.registerEvent(this.app.workspace.on("window-open", (_win, win) => observe(win.document)));
     this.registerEvent(this.app.workspace.on("editor-change", () => toc.suppress()));
     this.registerEvent(this.app.workspace.on("file-open", () => toc.suppress()));
+    this.registerEvent(this.app.workspace.on("layout-change", () => toc.suppress()));
   }
   applyStyleSettings() {
     var _a;
@@ -1001,7 +1058,8 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
     const selectedText = view.editor.getSelection();
     const hasSelection = selectedText.length > 0;
     const target = hasSelection ? selectedText : view.editor.getValue();
-    const count = countNovelCharacters(target, this.getCountOptions(), !hasSelection);
+    const startsAtTop = !hasSelection || view.editor.posToOffset(view.editor.getCursor("from")) === 0;
+    const count = countNovelCharacters(target, this.getCountOptions(), startsAtTop);
     this.statusBarItem.setText(`${this.settings.countPrefix}${formatCount(count)}${this.settings.countSuffix}`);
     this.statusBarItem.show();
   }
@@ -1359,6 +1417,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
       excludeRuby: this.settings.excludeRubyFromCount,
       excludeCallouts: this.settings.excludeCalloutsFromCount,
       excludeComments: this.settings.excludeCommentsFromCount,
+      excludeFrontmatter: this.settings.excludeFrontmatterFromCount,
       excludeHeadings: this.settings.excludeHeadingsFromCount,
       excludeMarkdownControls: this.settings.excludeMarkdownControlsFromCount,
       enableKakuyomuEmphasis: this.settings.enableKakuyomuEmphasis

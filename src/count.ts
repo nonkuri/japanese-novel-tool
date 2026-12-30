@@ -6,6 +6,7 @@ export interface CountOptions {
   excludeRuby: boolean;
   excludeCallouts: boolean;
   excludeComments: boolean;
+  excludeFrontmatter: boolean;
   excludeHeadings: boolean;
   excludeMarkdownControls: boolean;
   enableKakuyomuEmphasis: boolean;
@@ -41,22 +42,25 @@ const CALLOUT_START_PATTERN = /^[ \t]*>[ \t]*\[![^\]]+\]/i;
 const BLOCKQUOTE_PATTERN = /^[ \t]*>/;
 
 /**
- * isWholeDocument はノート全文を渡すときだけ true にする。セクション本文や選択範囲は
- * 先頭が区切り線の --- でも frontmatter ではないため、見出しの除外方法が変わる。
+ * startsAtTop は、ノートの先頭から始まるテキストを渡すときだけ true にする。
+ * セクション本文や途中からの選択範囲は、先頭が区切り線の --- でも frontmatter ではない。
  */
-export function countNovelCharacters(markdown: string, options: CountOptions, isWholeDocument = false): number {
-  return prepareTextForCount(markdown, options, isWholeDocument).length;
+export function countNovelCharacters(markdown: string, options: CountOptions, startsAtTop = false): number {
+  return prepareTextForCount(markdown, options, startsAtTop).length;
 }
 
-export function prepareTextForCount(source: string, options: CountOptions, isWholeDocument = false): string {
-  if (isWholeDocument && options.excludeHeadings) {
+export function prepareTextForCount(source: string, options: CountOptions, startsAtTop = false): string {
+  if (startsAtTop && (options.excludeFrontmatter || options.excludeHeadings)) {
     const lines = splitLines(source);
     const bodyStart = getFrontmatterLineCount(lines);
     if (bodyStart > 0) {
+      const body = prepareTextForCount(lines.slice(bodyStart).join("\n"), options);
+      if (options.excludeFrontmatter) {
+        return body;
+      }
       // frontmatter に見出しはないので、見出しの除外は本文だけに適用する
       const frontmatter = lines.slice(0, bodyStart).join("\n") + (bodyStart < lines.length ? "\n" : "");
-      return prepareTextForCount(frontmatter, { ...options, excludeHeadings: false })
-        + prepareTextForCount(lines.slice(bodyStart).join("\n"), options);
+      return prepareTextForCount(frontmatter, { ...options, excludeHeadings: false }) + body;
     }
   }
 

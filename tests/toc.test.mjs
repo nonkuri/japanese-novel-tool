@@ -16,7 +16,7 @@ const { outputFiles } = await build({
     }
   }]
 });
-const { findCurrentHeadingIndex, formatHeadingLabel } =
+const { findCurrentHeadingIndex, formatHeadingLabel, placeNearPointer } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`);
 
 test("表示の先頭行が属する見出しを返す", () => {
@@ -33,4 +33,16 @@ test("目次の見出しからルビ・傍点・リンク・強調の記法を�
   assert.equal(formatHeadingLabel("試験《《段階》》", true), "試験段階");
   assert.equal(formatHeadingLabel("[[人物/花子|花子]]と[海](https://example.com)", true), "花子と海");
   assert.equal(formatHeadingLabel("**序章** - *始まり*", true), "序章 - 始まり");
+});
+
+test("ポインタの横に置き、ペインの端でははみ出さない", () => {
+  const pane = { width: 800, height: 600 };
+  const panel = { width: 200, height: 300 };
+  const place = (x, y) => placeNearPointer({ x, y }, pane, panel);
+  assert.deepEqual(place(300, 300), { left: 316, top: 150 });
+  assert.deepEqual(place(700, 300), { left: 484, top: 150 });
+  assert.deepEqual(place(300, 10), { left: 316, top: 8 });
+  assert.deepEqual(place(300, 590), { left: 316, top: 292 });
+  // ペインが狭く、左右どちらにも入らない場合
+  assert.deepEqual(placeNearPointer({ x: 120, y: 100 }, { width: 240, height: 200 }, panel), { left: 8, top: 8 });
 });

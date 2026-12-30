@@ -79,3 +79,15 @@ test("frontmatterの区切りを編集すると見出しを再集計する", () 
   assert.deepEqual(edit(3, 3, "x").map(([line]) => line), [1, 3]);
   assert.deepEqual(edit(3, 4, ""), [[3, 2]]);
 });
+
+test("フロントマターを数えない設定では、先頭のfrontmatterだけを除外する", () => {
+  const options = { ...OPTIONS, excludeFrontmatter: true };
+  const source = "---\ntitle: テスト\n---\n本文";
+  assert.equal(countNovelCharacters(source, options, true), 2);
+  assert.equal(countNovelCharacters(source.replace(/\n/g, "\r\n"), options, true), 2);
+  assert.equal(countNovelCharacters(source, OPTIONS, true), 17);
+  assert.equal(countNovelCharacters("---\na: b\n---", options, true), 0);
+  assert.equal(countNovelCharacters("本文\n---\n続き\n---", options, true), 10);
+  // 途中からの選択範囲は、区切り線で始まっていてもすべて数える
+  assert.equal(countNovelCharacters("---\n続き\n---", options), 8);
+});

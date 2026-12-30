@@ -6,6 +6,33 @@ import { stripNovelMarkup } from "./parser";
 const AUTO_SCROLL_GRACE = 500;
 /** 目次の上でホイールを回しても、直前の本文スクロールの続きとみなす間隔 (ms) */
 const SCROLL_CONTINUATION = 300;
+/** ポインタの近くに表示するときの、ポインタとの間隔とペインの端からの余白 (px) */
+const POINTER_GAP = 16;
+const PANE_MARGIN = 8;
+
+interface Size {
+  width: number;
+  height: number;
+}
+
+/**
+ * ポインタの右横（入らなければ左横）で、ペインからはみ出さない位置を返す。
+ * 座標はいずれもペインの左上が基準。
+ */
+export function placeNearPointer(
+  pointer: { x: number; y: number },
+  pane: Size,
+  panel: Size
+): { left: number; top: number } {
+  const maxLeft = Math.max(PANE_MARGIN, pane.width - panel.width - PANE_MARGIN);
+  const maxTop = Math.max(PANE_MARGIN, pane.height - panel.height - PANE_MARGIN);
+  const right = pointer.x + POINTER_GAP;
+  const left = right <= maxLeft ? right : pointer.x - POINTER_GAP - panel.width;
+  return {
+    left: Math.min(maxLeft, Math.max(PANE_MARGIN, left)),
+    top: Math.min(maxTop, Math.max(PANE_MARGIN, pointer.y - panel.height / 2))
+  };
+}
 
 /** 表示の先頭行が属する見出しの番号を返す。最初の見出しより前なら -1。 */
 export function findCurrentHeadingIndex(headingLines: readonly number[], topLine: number): number {
@@ -39,6 +66,7 @@ export class FloatingToc {
   private lastScrollAt = 0;
   private ignoreScrollUntil = 0;
   private pinned = false;
+  private pointer: { x: number; y: number; doc: Document } | null = null;
   private readonly lastScrollTops = new WeakMap<HTMLElement, number>();
 
   constructor(private readonly plugin: JapaneseNovelToolPlugin) {
@@ -94,7 +122,17 @@ export class FloatingToc {
     }
   };
 
-  /** 目次を消し、直後に起きる自動スクロール（入力への追従、開いたときの位置の復元）でも表示しない。 */
+  /** タッチ操作では指の下に目次が出てしまうため、位置を覚えない。 */
+  readonly handlePointer = (event: PointerEvent): void => {
+    this.pointer = event.pointerType === "touch"
+      ? null
+      : { x: event.clientX, y: event.clientY, doc: (event.target as Node).ownerDocument ?? document };
+  };
+
+  /**
+   * 目次を消し、直後に起きる自動スクロール（入力への追従、開いたときやモード切り替え時の
+   * 位置の復元）でも表示しない。
+   */
   suppress(): void {
     this.hide();
     this.ignoreScrollUntil = Date.now() + AUTO_SCROLL_GRACE;
@@ -144,11 +182,40 @@ export class FloatingToc {
     }
     if (this.headings !== headings) this.render(headings);
 
-    this.panel.dataset.position = this.plugin.settings.floatingTocPosition;
+    // 見出しをクリックしやすいよう、表示してから消えるまでは動かさない
+    if (!this.panel.hasClass("is-visible")) this.place(host);
     // getScroll は行番号を小数で返す。見出しへ移動した直後の端数を吸収するため、少し先の行で判定する
     const topLine = view.currentMode.getScroll() + 1;
     this.setCurrent(findCurrentHeadingIndex(headings.map((heading) => heading.position.start.line), topLine));
     this.panel.addClass("is-visible");
+  }
+
+  private place(host: HTMLElement): void {
+    const { floatingTocPosition } = this.plugin.settings;
+    this.panel.style.removeProperty("left");
+    this.panel.style.removeProperty("top");
+    if (floatingTocPosition !== "pointer") {
+      this.panel.dataset.position = floatingTocPosition;
+      return;
+    }
+
+    const rect = host.getBoundingClientRect();
+    const pointer = this.pointer;
+    if (!pointer || pointer.doc !== host.ownerDocument
+      || pointer.x < rect.left || pointer.x > rect.right
+      || pointer.y < rect.top || pointer.y > rect.bottom) {
+      this.panel.dataset.position = "top-right";
+      return;
+    }
+
+    this.panel.dataset.position = "pointer";
+    const { left, top } = placeNearPointer(
+      { x: pointer.x - rect.left, y: pointer.y - rect.top },
+      rect,
+      { width: this.panel.offsetWidth, height: this.panel.offsetHeight }
+    );
+    this.panel.style.left = `${left}px`;
+    this.panel.style.top = `${top}px`;
   }
 
   private render(headings: readonly HeadingCache[]): void {

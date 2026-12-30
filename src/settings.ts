@@ -34,7 +34,8 @@ export type FloatingTocPosition =
   | "bottom-right"
   | "top-left"
   | "middle-left"
-  | "bottom-left";
+  | "bottom-left"
+  | "pointer";
 
 export const FLOATING_TOC_POSITIONS: Record<FloatingTocPosition, string> = {
   "top-right": "右上（既定）",
@@ -42,7 +43,8 @@ export const FLOATING_TOC_POSITIONS: Record<FloatingTocPosition, string> = {
   "bottom-right": "右下",
   "top-left": "左上",
   "middle-left": "左中央",
-  "bottom-left": "左下"
+  "bottom-left": "左下",
+  pointer: "マウスポインタの近く"
 };
 
 export interface JapaneseNovelToolSettings {
@@ -76,6 +78,7 @@ export interface JapaneseNovelToolSettings {
   excludeRubyFromCount: boolean;
   excludeCalloutsFromCount: boolean;
   excludeCommentsFromCount: boolean;
+  excludeFrontmatterFromCount: boolean;
   excludeHeadingsFromCount: boolean;
   excludeMarkdownControlsFromCount: boolean;
 }
@@ -110,6 +113,7 @@ export const DEFAULT_SETTINGS: JapaneseNovelToolSettings = {
   excludeRubyFromCount: true,
   excludeCalloutsFromCount: true,
   excludeCommentsFromCount: true,
+  excludeFrontmatterFromCount: true,
   excludeHeadingsFromCount: false,
   excludeMarkdownControlsFromCount: false
 };
@@ -247,7 +251,7 @@ export class JapaneseNovelToolSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("目次の表示場所")
-      .setDesc("ペインの中で目次を表示する位置です。")
+      .setDesc("ペインの中で目次を表示する位置です。「マウスポインタの近く」では、ポインタがペインの外にあるときやタッチ操作のときは右上に表示します。")
       .addDropdown((dropdown) => dropdown
         .addOptions(FLOATING_TOC_POSITIONS)
         .setValue(this.plugin.settings.floatingTocPosition)
@@ -402,6 +406,7 @@ export class JapaneseNovelToolSettingTab extends PluginSettingTab {
     this.addCountToggle("ルビと傍点の記法を数えない", "excludeRubyFromCount");
     this.addCountToggle("ObsidianのCalloutを数えない", "excludeCalloutsFromCount");
     this.addCountToggle("Markdownコメントを数えない", "excludeCommentsFromCount");
+    this.addCountToggle("フロントマターを数えない", "excludeFrontmatterFromCount");
 
     new Setting(containerEl)
       .setName("見出しを文字数から除外")
@@ -432,6 +437,7 @@ export class JapaneseNovelToolSettingTab extends PluginSettingTab {
     | "excludeRubyFromCount"
     | "excludeCalloutsFromCount"
     | "excludeCommentsFromCount"
+    | "excludeFrontmatterFromCount"
   >): void {
     new Setting(this.containerEl)
       .setName(name)
