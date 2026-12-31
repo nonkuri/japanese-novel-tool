@@ -33,6 +33,27 @@ function livePreview(source, enableKakuyomuEmphasis = true) {
   return marks;
 }
 
+async function loadCommands() {
+  const commands = new Map();
+  const plugin = new Plugin();
+  Object.assign(plugin, {
+    app: { workspace: { on() {} } },
+    loadData() { return {}; },
+    applyStyleSettings() {},
+    addStatusBarItem() {},
+    addSettingTab() {},
+    registerEditorExtension() {},
+    registerEditorSuggest() {},
+    registerFloatingToc() {},
+    registerMarkdownPostProcessor() {},
+    registerEvent() {},
+    refreshDisplays() {},
+    addCommand(command) { commands.set(command.id, command.editorCallback); }
+  });
+  await plugin.onload();
+  return commands;
+}
+
 function emphasisMarks(text) {
   return [["hide", "《《"], ["jnt-emphasis", text], ["hide", "》》"]];
 }
@@ -146,23 +167,7 @@ test("複数行の選択範囲に付けた青空文庫形式の傍点を除去�
 });
 
 test("複数行にカクヨム傍点を挿入して除去すると空行や改行コードも元に戻る", async () => {
-  const commands = new Map();
-  const plugin = new Plugin();
-  Object.assign(plugin, {
-    app: { workspace: { on() {} } },
-    loadData() { return {}; },
-    applyStyleSettings() {},
-    addStatusBarItem() {},
-    addSettingTab() {},
-    registerEditorExtension() {},
-    registerEditorSuggest() {},
-    registerFloatingToc() {},
-    registerMarkdownPostProcessor() {},
-    registerEvent() {},
-    refreshDisplays() {},
-    addCommand(command) { commands.set(command.id, command.editorCallback); }
-  });
-  await plugin.onload();
+  const commands = await loadCommands();
 
   for (const newline of ["\n", "\r\n"]) {
     const original = ["試験", "", "段階", ""].join(newline);
@@ -288,11 +293,15 @@ test("Markdown形式のノートリンクでは表示名と本文だけからル
     assert.equal(removeSelectedNovelMarkup("[[人物/", "花子|花子《はなこ》]]\n[月《つき》](月《つき》", ".md)", enabled),
       "花子|花子]]\n[月](月《つき》");
   }
+  assert.equal(removeNovelMarkup("[《《星》》](#《《星》》)", true), "[星](#《《星》》)");
+  assert.equal(removeNovelMarkup('[章《しょう》](<#第1章 章《しょう》> "夜《よる》")と月《つき》', true),
+    '[章](<#第1章 章《しょう》> "夜")と月');
   assert.equal(removeNovelMarkup("[《《星》》](../《《星》》.MD#夜《よる》)", true), "[星](../《《星》》.MD#夜《よる》)");
 });
 
 test("Markdown形式のノートリンクを途中から選択してもリンク先を保つ", () => {
-  for (const path of ["月《つき》.md", "人物/花子《はなこ》.md#見出し", "資料(旧)/月《つき》.md", "月\\(資料\\)《つき》.md"]) {
+  for (const path of ["月《つき》.md", "人物/花子《はなこ》.md#見出し", "資料(旧)/月《つき》.md", "月\\(資料\\)《つき》.md",
+    "#章《しょう》", "#第1章%20(旧)《きゅう》"]) {
     const source = "[月《つき》](" + path + ")と星《ほし》";
     for (let from = 0; from < source.length; from++) {
       for (let to = from + 1; to <= source.length; to++) {
@@ -316,11 +325,55 @@ test("外部URL・画像・ノート以外のファイル・複数行・未完�
     "![月](月《つき》.md)",
     "[月](月《つき》.pdf)",
     "[月](月《つき》.pdf#参照.md)",
+    "![月](#月《つき》)",
     "[月](\n月《つき》.md)",
     "[月][参照]\n[参照]: 月《つき》.md",
     "[月](月《つき》.md",
     "\\[月](月《つき》.md)"
   ]) {
     assert.equal(removeNovelMarkup(source, true), source.replace("《つき》", ""), source);
+  }
+});
+
+test("見出しも一緒に選択してルビを除去したら、同じノートの見出しへのリンクを合わせる", async () => {
+  const commands = await loadCommands();
+
+  // « » は選択範囲
+  for (const [marked, expected] of [
+    ["«[章《しょう》](#章《しょう》)\n# 章《しょう》\n»", "[章](#章)\n# 章\n"],
+    ["«[[#章《しょう》|章《しょう》]]と[[#章《しょう》]]\n# 章《しょう》\n»", "[[#章|章]]と[[#章]]\n# 章\n"],
+    ["«| [[#章《しょう》\\|章]] |\n\n# 章《しょう》»", "| [[#章\\|章]] |\n\n# 章"],
+    ["«[a](#第1章%20(旧)｜きゅう《九》)\n[b](<#第1章 (旧)｜きゅう《九》> \"夜《よる》\")\n# 第1章 (旧)｜きゅう《九》»",
+      "[a](#第1章%20(旧)きゅう)\n[b](<#第1章 (旧)きゅう> \"夜\")\n# 第1章 (旧)きゅう"],
+    ["«[[#章《しょう》#節《せつ》]]\n# 章《しょう》\n## 節《せつ》»", "[[#章#節]]\n# 章\n## 節"],
+    // 見出しの一部だけのルビを外したときも、実際の見出しに合わせる
+    ["# 月《つき》と«星《ほし》\n[[#月《つき》と星《ほし》]]»", "# 月《つき》と星\n[[#月《つき》と星]]"],
+    // 見出しが選択範囲の外なら、リンク先は変えない
+    ["«[章《しょう》](#章《しょう》)»\n# 章《しょう》", "[章](#章《しょう》)\n# 章《しょう》"],
+    ["# 章《しょう》\n«[[#章《しょう》]]\n# 章《しょう》»", "# 章《しょう》\n[[#章《しょう》]]\n# 章"],
+    ["«[[#章《しょう》#節《せつ》]]\n# 章《しょう》»\n## 節《せつ》", "[[#章#節《せつ》]]\n# 章\n## 節《せつ》"],
+    // 別のノートの見出し、見出しのないリンク、選択範囲の外のリンクは変えない
+    ["«[a](他.md#章《しょう》)[[他#章《しょう》]][[#無《む》]]\n# 章《しょう》»",
+      "[a](他.md#章《しょう》)[[他#章《しょう》]][[#無《む》]]\n# 章"],
+    ["[[#章《しょう》]]\n«# 章《しょう》»", "[[#章《しょう》]]\n# 章"],
+    ["«# 章《しょう》\n[[#章《»しょう》]]", "# 章\n[[#章《しょう》]]"]
+  ]) {
+    const [before, selection, after] = marked.split(/[«»]/);
+    const source = before + selection + after;
+    const doc = EditorState.create({ doc: source }).doc;
+    let result;
+    commands.get("remove-japanese-novel-markup")({
+      getValue: () => source,
+      getSelection: () => selection,
+      getCursor: (side) => {
+        const offset = side === "from" ? before.length : before.length + selection.length;
+        const line = doc.lineAt(offset);
+        return { line: line.number - 1, ch: offset - line.from };
+      },
+      getLine: (line) => doc.line(line + 1).text,
+      posToOffset: ({ line, ch }) => doc.line(line + 1).from + ch,
+      replaceSelection: (text) => { result = before + text + after; }
+    });
+    assert.equal(result, expected, marked);
   }
 });

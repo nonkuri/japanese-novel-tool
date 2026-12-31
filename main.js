@@ -29,7 +29,7 @@ module.exports = __toCommonJS(main_exports);
 var import_view = require("@codemirror/view");
 var import_language = require("@codemirror/language");
 var import_state = require("@codemirror/state");
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 
 // src/parser.ts
 var NOVEL_RUBY_REGEXP = /(?<base>[一-龠々仝〆〇ヶ]+|\|[^|｜《》\r\n\u2028\u2029]+|｜[^|｜《》]+)《(?<ruby>[^《》\r\n\u2028\u2029]+)》/gm;
@@ -114,7 +114,7 @@ function notePathLength(destination) {
   const raw = destination.replace(/[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\))[ \t]*$/, "");
   const path = raw.trim().replace(/^<([^<>]+)>$/, "$1");
   if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path)) return 0;
-  return /^[^?#<>]+\.md(?:[?#][^<>]*)?$/i.test(path) ? raw.length : 0;
+  return /^(?:[^?#<>]+\.md(?:[?#][^<>]*)?|#[^<>]+)$/i.test(path) ? raw.length : 0;
 }
 function* linkTargets(source, offset) {
   const wiki = /\[\[[^\[\]|\r\n]*(?:\|(?=[^\[\]\r\n]*\]\])|\]\])/;
@@ -123,7 +123,9 @@ function* linkTargets(source, offset) {
   let match;
   while ((match = pattern.exec(source)) !== null) {
     if (match[0].startsWith("[[")) {
-      yield { from: match.index - offset, to: pattern.lastIndex - offset };
+      const from2 = match.index - offset;
+      const path2 = match[0].slice(2).replace(/(?:\\?\||\]\])$/, "");
+      yield { from: from2, to: pattern.lastIndex - offset, type: "wiki", path: path2, pathFrom: from2 + 2 };
       continue;
     }
     const previous = source[match.index - 1];
@@ -133,7 +135,15 @@ function* linkTargets(source, offset) {
     if (end < 0) continue;
     const length = notePathLength(source.slice(start, end));
     if (!length) continue;
-    yield { from: start - offset, to: start + length - offset };
+    const from = start - offset;
+    const [, prefix, path] = /^([ \t]*<?)(.*?)>?[ \t]*$/.exec(source.slice(start, start + length));
+    yield {
+      from,
+      to: from + length,
+      type: prefix.endsWith("<") ? "bracketed" : "markdown",
+      path,
+      pathFrom: from + prefix.length
+    };
     pattern.lastIndex = end + 1;
   }
 }
@@ -448,8 +458,60 @@ function findLineAtOffset(lineStarts, offset) {
   return Math.max(0, lineStarts.length - 1);
 }
 
-// src/settings.ts
+// src/headingLinks.ts
 var import_obsidian = require("obsidian");
+function followRenamedHeadings(source, from, to, removed) {
+  const updated = source.slice(0, from) + removed + source.slice(to);
+  const newTexts = new Map(findHeadings(splitLines(updated)).map((heading) => [heading.line, heading.text]));
+  const headings = findHeadings(splitLines(source)).map(({ line, level, text }) => {
+    var _a;
+    const newText = (_a = newTexts.get(line)) != null ? _a : text;
+    return { level, key: headingKey(text), newText: newText === text ? null : newText };
+  });
+  if (headings.every((heading) => heading.newText === null)) return removed;
+  const lineStart = from === 0 ? 0 : updated.lastIndexOf("\n", from - 1) + 1;
+  const lineEnd = updated.indexOf("\n", from + removed.length);
+  const lines = updated.slice(lineStart, lineEnd < 0 ? updated.length : lineEnd);
+  let result = "";
+  let start = 0;
+  for (const { path, pathFrom, type } of linkTargets(lines, from - lineStart)) {
+    const pathTo = pathFrom + path.length;
+    if (!path.startsWith("#") || pathFrom < 0 || pathTo > removed.length) continue;
+    const segments = path.slice(1).split("#");
+    let index = -1;
+    let level = 0;
+    const followed = segments.map((segment) => {
+      const key = headingKey(type === "wiki" ? segment : decodePath(segment));
+      index = headings.findIndex((heading, i) => i > index && heading.level > level && heading.key === key);
+      if (index < 0) {
+        index = headings.length;
+        return null;
+      }
+      level = headings[index].level;
+      const newText = headings[index].newText;
+      if (newText === null) return segment;
+      const text = (0, import_obsidian.stripHeadingForLink)(newText);
+      return type === "markdown" ? text.replace(/ /g, "%20") : text;
+    });
+    if (followed.includes(null)) continue;
+    result += removed.slice(start, pathFrom) + "#" + followed.join("#");
+    start = pathTo;
+  }
+  return result + removed.slice(start);
+}
+function headingKey(text) {
+  return (0, import_obsidian.stripHeading)(text).toLowerCase();
+}
+function decodePath(path) {
+  try {
+    return decodeURI(path);
+  } catch (e) {
+    return path;
+  }
+}
+
+// src/settings.ts
+var import_obsidian2 = require("obsidian");
 var PANE_ACCENT_COLORS = {
   accent: { label: "\u30A2\u30AF\u30BB\u30F3\u30C8\uFF08\u65E2\u5B9A\uFF09", variable: "--interactive-accent" },
   textAccent: { label: "\u30EA\u30F3\u30AF\u8272", variable: "--text-accent" },
@@ -505,7 +567,7 @@ var DEFAULT_SETTINGS = {
   excludeHeadingsFromCount: false,
   excludeMarkdownControlsFromCount: false
 };
-var JapaneseNovelToolSettingTab = class extends import_obsidian.PluginSettingTab {
+var JapaneseNovelToolSettingTab = class extends import_obsidian2.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -514,72 +576,72 @@ var JapaneseNovelToolSettingTab = class extends import_obsidian.PluginSettingTab
     const { containerEl } = this;
     containerEl.empty();
     containerEl.addClass("jnt-settings");
-    new import_obsidian.Setting(containerEl).setName("\u5B57\u4E0B\u3052").setHeading();
-    new import_obsidian.Setting(containerEl).setName("\u65E5\u672C\u8A9E\u306E\u5B57\u4E0B\u3052\u3092\u8868\u793A").setDesc("\u884C\u982D\u306E\u5168\u89D2\u30B9\u30DA\u30FC\u30B9\u3092Reading view\u3067\u5B57\u4E0B\u3052\u3068\u3057\u3066\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableIndentation).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u5B57\u4E0B\u3052").setHeading();
+    new import_obsidian2.Setting(containerEl).setName("\u65E5\u672C\u8A9E\u306E\u5B57\u4E0B\u3052\u3092\u8868\u793A").setDesc("\u884C\u982D\u306E\u5168\u89D2\u30B9\u30DA\u30FC\u30B9\u3092Reading view\u3067\u5B57\u4E0B\u3052\u3068\u3057\u3066\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableIndentation).onChange(async (value) => {
       this.plugin.settings.enableIndentation = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u53EF\u8996\u5316").setHeading();
-    new import_obsidian.Setting(containerEl).setName("\u7A7A\u767D\u3092\u53EF\u8996\u5316").setDesc("\u30A8\u30C7\u30A3\u30BF\u3067\u5168\u89D2\u30B9\u30DA\u30FC\u30B9\u30FB\u30BF\u30D6\u306B\u30DE\u30FC\u30AF\u3092\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.showWhitespaceMarks).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u53EF\u8996\u5316").setHeading();
+    new import_obsidian2.Setting(containerEl).setName("\u7A7A\u767D\u3092\u53EF\u8996\u5316").setDesc("\u30A8\u30C7\u30A3\u30BF\u3067\u5168\u89D2\u30B9\u30DA\u30FC\u30B9\u30FB\u30BF\u30D6\u306B\u30DE\u30FC\u30AF\u3092\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.showWhitespaceMarks).onChange(async (value) => {
       this.plugin.settings.showWhitespaceMarks = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u6539\u884C\u3092\u53EF\u8996\u5316").setDesc("\u30A8\u30C7\u30A3\u30BF\u3067\u884C\u672B\u306B\u6539\u884C\u30DE\u30FC\u30AF\uFF08\u21B5\uFF09\u3092\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.showLineBreakMarks).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u6539\u884C\u3092\u53EF\u8996\u5316").setDesc("\u30A8\u30C7\u30A3\u30BF\u3067\u884C\u672B\u306B\u6539\u884C\u30DE\u30FC\u30AF\uFF08\u21B5\uFF09\u3092\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.showLineBreakMarks).onChange(async (value) => {
       this.plugin.settings.showLineBreakMarks = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u30EB\u30D3").setHeading();
-    new import_obsidian.Setting(containerEl).setName("\u30EB\u30D3\u3068\u508D\u70B9\u3092\u8868\u793A").setDesc("\uFF5C\u672C\u6587\u300A\u30EB\u30D3\u300B\u3001\u672C\u6587\u300A\u30EB\u30D3\u300B\u3001\uFF5C\u672C\u6587\u300A\u30FB\u300B\u3092\u8868\u793A\u7528HTML\u306B\u5909\u63DB\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableRubyRendering).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u30EB\u30D3").setHeading();
+    new import_obsidian2.Setting(containerEl).setName("\u30EB\u30D3\u3068\u508D\u70B9\u3092\u8868\u793A").setDesc("\uFF5C\u672C\u6587\u300A\u30EB\u30D3\u300B\u3001\u672C\u6587\u300A\u30EB\u30D3\u300B\u3001\uFF5C\u672C\u6587\u300A\u30FB\u300B\u3092\u8868\u793A\u7528HTML\u306B\u5909\u63DB\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableRubyRendering).onChange(async (value) => {
       this.plugin.settings.enableRubyRendering = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u30AB\u30AF\u30E8\u30E0\u5F62\u5F0F\u306E\u508D\u70B9").setDesc("\u300A\u300A\u672C\u6587\u300B\u300B\u3092\u508D\u70B9\u3068\u3057\u3066\u8868\u793A\u3057\u307E\u3059\u3002\u30EB\u30D3\u3068\u306F\u540C\u6642\u306B\u89E3\u91C8\u3057\u307E\u305B\u3093\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableKakuyomuEmphasis).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u30AB\u30AF\u30E8\u30E0\u5F62\u5F0F\u306E\u508D\u70B9").setDesc("\u300A\u300A\u672C\u6587\u300B\u300B\u3092\u508D\u70B9\u3068\u3057\u3066\u8868\u793A\u3057\u307E\u3059\u3002\u30EB\u30D3\u3068\u306F\u540C\u6642\u306B\u89E3\u91C8\u3057\u307E\u305B\u3093\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableKakuyomuEmphasis).onChange(async (value) => {
       this.plugin.settings.enableKakuyomuEmphasis = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u30EB\u30D3\u30B5\u30A4\u30BA\u6BD4\u7387").setDesc("\u672C\u6587\u30B5\u30A4\u30BA\u306B\u5BFE\u3059\u308B\u30EB\u30D3\u6587\u5B57\u30B5\u30A4\u30BA\u306E\u6BD4\u7387\u3067\u3059\u3002\u30C7\u30D5\u30A9\u30EB\u30C8\u306F 0.5 \u3067\u3059\u3002").addText((text) => text.setPlaceholder("0.5").setValue(String(this.plugin.settings.rubySizeRatio)).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u30EB\u30D3\u30B5\u30A4\u30BA\u6BD4\u7387").setDesc("\u672C\u6587\u30B5\u30A4\u30BA\u306B\u5BFE\u3059\u308B\u30EB\u30D3\u6587\u5B57\u30B5\u30A4\u30BA\u306E\u6BD4\u7387\u3067\u3059\u3002\u30C7\u30D5\u30A9\u30EB\u30C8\u306F 0.5 \u3067\u3059\u3002").addText((text) => text.setPlaceholder("0.5").setValue(String(this.plugin.settings.rubySizeRatio)).onChange(async (value) => {
       const parsed = Number.parseFloat(value);
       this.plugin.settings.rubySizeRatio = Number.isFinite(parsed) ? Math.min(1, Math.max(0.1, parsed)) : 0.5;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u508D\u70B9\u633F\u5165\u5F62\u5F0F").setDesc("\u30B3\u30DE\u30F3\u30C9\u3067\u9078\u629E\u7BC4\u56F2\u306B\u508D\u70B9\u3092\u633F\u5165\u3059\u308B\u3068\u304D\u306E\u5F62\u5F0F\u3067\u3059\u3002").addDropdown((dropdown) => dropdown.addOption("kakuyomu", "\u30AB\u30AF\u30E8\u30E0: \u300A\u300A\u672C\u6587\u300B\u300B").addOption("aozora", "\u9752\u7A7A/\u306A\u308D\u3046: \uFF5C\u672C\u6587\u300A\uFE45\uFE45\u300B").setValue(this.plugin.settings.emphasisInsertFormat).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u508D\u70B9\u633F\u5165\u5F62\u5F0F").setDesc("\u30B3\u30DE\u30F3\u30C9\u3067\u9078\u629E\u7BC4\u56F2\u306B\u508D\u70B9\u3092\u633F\u5165\u3059\u308B\u3068\u304D\u306E\u5F62\u5F0F\u3067\u3059\u3002").addDropdown((dropdown) => dropdown.addOption("kakuyomu", "\u30AB\u30AF\u30E8\u30E0: \u300A\u300A\u672C\u6587\u300B\u300B").addOption("aozora", "\u9752\u7A7A/\u306A\u308D\u3046: \uFF5C\u672C\u6587\u300A\uFE45\uFE45\u300B").setValue(this.plugin.settings.emphasisInsertFormat).onChange(async (value) => {
       this.plugin.settings.emphasisInsertFormat = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u508D\u70B9\u6587\u5B57").setDesc("\u9752\u7A7A\u6587\u5EAB\u30FB\u306A\u308D\u3046\u5F62\u5F0F\u3067\u633F\u5165\u3059\u308B\u508D\u70B9\u306E\u7A2E\u985E\u3067\u3059\u3002\u7A7A\u306E\u5834\u5408\u306F \uFE45 \u3092\u4F7F\u3044\u307E\u3059\u3002").addText((text) => text.setPlaceholder("\uFE45").setValue(this.plugin.settings.emphasisMark).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u508D\u70B9\u6587\u5B57").setDesc("\u9752\u7A7A\u6587\u5EAB\u30FB\u306A\u308D\u3046\u5F62\u5F0F\u3067\u633F\u5165\u3059\u308B\u508D\u70B9\u306E\u7A2E\u985E\u3067\u3059\u3002\u7A7A\u306E\u5834\u5408\u306F \uFE45 \u3092\u4F7F\u3044\u307E\u3059\u3002").addText((text) => text.setPlaceholder("\uFE45").setValue(this.plugin.settings.emphasisMark).onChange(async (value) => {
       var _a;
       this.plugin.settings.emphasisMark = (_a = Array.from(value.trim())[0]) != null ? _a : "\uFE45";
       await this.plugin.saveSettingsAndRefresh();
       this.display();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u30BF\u30A4\u30E0\u30B9\u30BF\u30F3\u30D7").setHeading();
-    new import_obsidian.Setting(containerEl).setName("\u30BF\u30A4\u30E0\u30B9\u30BF\u30F3\u30D7\u306E\u5165\u529B\u5019\u88DC\u3092\u8868\u793A").setDesc("@now\uFF08\u73FE\u5728\u306E\u65E5\u6642\uFF09\u3001@td\uFF08\u4ECA\u65E5\u306E\u65E5\u4ED8\uFF09\u3001@tm\uFF08\u73FE\u5728\u306E\u6642\u523B\uFF09\u3068\u5165\u529B\u3059\u308B\u3068\u3001\u5F62\u5F0F\u306E\u5019\u88DC\u3092\u8868\u793A\u3057\u307E\u3059\u3002\u6700\u8FD1\u9078\u3093\u3060\u5F62\u5F0F\u307B\u3069\u4E0A\u306B\u4E26\u3073\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableTimestamp).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u30BF\u30A4\u30E0\u30B9\u30BF\u30F3\u30D7").setHeading();
+    new import_obsidian2.Setting(containerEl).setName("\u30BF\u30A4\u30E0\u30B9\u30BF\u30F3\u30D7\u306E\u5165\u529B\u5019\u88DC\u3092\u8868\u793A").setDesc("@now\uFF08\u73FE\u5728\u306E\u65E5\u6642\uFF09\u3001@td\uFF08\u4ECA\u65E5\u306E\u65E5\u4ED8\uFF09\u3001@tm\uFF08\u73FE\u5728\u306E\u6642\u523B\uFF09\u3068\u5165\u529B\u3059\u308B\u3068\u3001\u5F62\u5F0F\u306E\u5019\u88DC\u3092\u8868\u793A\u3057\u307E\u3059\u3002\u6700\u8FD1\u9078\u3093\u3060\u5F62\u5F0F\u307B\u3069\u4E0A\u306B\u4E26\u3073\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableTimestamp).onChange(async (value) => {
       this.plugin.settings.enableTimestamp = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u30D5\u30ED\u30FC\u30C6\u30A3\u30F3\u30B0\u76EE\u6B21").setHeading();
-    new import_obsidian.Setting(containerEl).setName("\u30B9\u30AF\u30ED\u30FC\u30EB\u4E2D\u306B\u76EE\u6B21\u3092\u8868\u793A").setDesc("\u30B9\u30AF\u30ED\u30FC\u30EB\u3057\u3066\u3044\u308B\u9593\u3060\u3051\u3001\u73FE\u5728\u4F4D\u7F6E\u3092\u793A\u3059\u76EE\u6B21\u3092\u672C\u6587\u306B\u91CD\u306D\u3066\u8868\u793A\u3057\u307E\u3059\u3002\u898B\u51FA\u3057\u3092\u30AF\u30EA\u30C3\u30AF\u3059\u308B\u3068\u79FB\u52D5\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableFloatingToc).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u30D5\u30ED\u30FC\u30C6\u30A3\u30F3\u30B0\u76EE\u6B21").setHeading();
+    new import_obsidian2.Setting(containerEl).setName("\u30B9\u30AF\u30ED\u30FC\u30EB\u4E2D\u306B\u76EE\u6B21\u3092\u8868\u793A").setDesc("\u30B9\u30AF\u30ED\u30FC\u30EB\u3057\u3066\u3044\u308B\u9593\u3060\u3051\u3001\u73FE\u5728\u4F4D\u7F6E\u3092\u793A\u3059\u76EE\u6B21\u3092\u672C\u6587\u306B\u91CD\u306D\u3066\u8868\u793A\u3057\u307E\u3059\u3002\u898B\u51FA\u3057\u3092\u30AF\u30EA\u30C3\u30AF\u3059\u308B\u3068\u79FB\u52D5\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableFloatingToc).onChange(async (value) => {
       this.plugin.settings.enableFloatingToc = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u76EE\u6B21\u306E\u8868\u793A\u5834\u6240").setDesc("\u30DA\u30A4\u30F3\u306E\u4E2D\u3067\u76EE\u6B21\u3092\u8868\u793A\u3059\u308B\u4F4D\u7F6E\u3067\u3059\u3002\u300C\u30DE\u30A6\u30B9\u30DD\u30A4\u30F3\u30BF\u306E\u8FD1\u304F\u300D\u3067\u306F\u3001\u30DD\u30A4\u30F3\u30BF\u304C\u30DA\u30A4\u30F3\u306E\u5916\u306B\u3042\u308B\u3068\u304D\u3084\u30BF\u30C3\u30C1\u64CD\u4F5C\u306E\u3068\u304D\u306F\u53F3\u4E0A\u306B\u8868\u793A\u3057\u307E\u3059\u3002").addDropdown((dropdown) => dropdown.addOptions(FLOATING_TOC_POSITIONS).setValue(this.plugin.settings.floatingTocPosition).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u76EE\u6B21\u306E\u8868\u793A\u5834\u6240").setDesc("\u30DA\u30A4\u30F3\u306E\u4E2D\u3067\u76EE\u6B21\u3092\u8868\u793A\u3059\u308B\u4F4D\u7F6E\u3067\u3059\u3002\u300C\u30DE\u30A6\u30B9\u30DD\u30A4\u30F3\u30BF\u306E\u8FD1\u304F\u300D\u3067\u306F\u3001\u30DD\u30A4\u30F3\u30BF\u304C\u30DA\u30A4\u30F3\u306E\u5916\u306B\u3042\u308B\u3068\u304D\u3084\u30BF\u30C3\u30C1\u64CD\u4F5C\u306E\u3068\u304D\u306F\u53F3\u4E0A\u306B\u8868\u793A\u3057\u307E\u3059\u3002").addDropdown((dropdown) => dropdown.addOptions(FLOATING_TOC_POSITIONS).setValue(this.plugin.settings.floatingTocPosition).onChange(async (value) => {
       this.plugin.settings.floatingTocPosition = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u76EE\u6B21\u304C\u6D88\u3048\u308B\u307E\u3067\u306E\u6642\u9593").setDesc("\u30B9\u30AF\u30ED\u30FC\u30EB\u3092\u6B62\u3081\u3066\u304B\u3089\u76EE\u6B21\u304C\u6D88\u3048\u308B\u307E\u3067\u306E\u79D2\u6570\u3067\u3059\u3002").addSlider((slider) => slider.setLimits(0.5, 5, 0.5).setDynamicTooltip().setValue(this.plugin.settings.floatingTocHideDelay).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u76EE\u6B21\u304C\u6D88\u3048\u308B\u307E\u3067\u306E\u6642\u9593").setDesc("\u30B9\u30AF\u30ED\u30FC\u30EB\u3092\u6B62\u3081\u3066\u304B\u3089\u76EE\u6B21\u304C\u6D88\u3048\u308B\u307E\u3067\u306E\u79D2\u6570\u3067\u3059\u3002").addSlider((slider) => slider.setLimits(0.5, 5, 0.5).setDynamicTooltip().setValue(this.plugin.settings.floatingTocHideDelay).onChange(async (value) => {
       this.plugin.settings.floatingTocHideDelay = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u30A2\u30AF\u30C6\u30A3\u30D6\u306A\u30DA\u30A4\u30F3").setHeading();
-    new import_obsidian.Setting(containerEl).setName("\u30A2\u30AF\u30C6\u30A3\u30D6\u306A\u30DA\u30A4\u30F3\u3092\u5F37\u8ABF").setDesc("\u7DE8\u96C6\u5BFE\u8C61\u306E\u30DA\u30A4\u30F3\u306B\u67A0\u7DDA\u307E\u305F\u306F\u30D0\u30FC\u3092\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.highlightActivePane).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u30A2\u30AF\u30C6\u30A3\u30D6\u306A\u30DA\u30A4\u30F3").setHeading();
+    new import_obsidian2.Setting(containerEl).setName("\u30A2\u30AF\u30C6\u30A3\u30D6\u306A\u30DA\u30A4\u30F3\u3092\u5F37\u8ABF").setDesc("\u7DE8\u96C6\u5BFE\u8C61\u306E\u30DA\u30A4\u30F3\u306B\u67A0\u7DDA\u307E\u305F\u306F\u30D0\u30FC\u3092\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.highlightActivePane).onChange(async (value) => {
       this.plugin.settings.highlightActivePane = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u5F37\u8ABF\u30B9\u30BF\u30A4\u30EB").setDesc("\u30DA\u30A4\u30F3\u5168\u4F53\u3092\u56F2\u3080\u304B\u3001\u5DE6\u7AEF\u306E\u30D0\u30FC\u3060\u3051\u306B\u3059\u308B\u304B\u3092\u9078\u3073\u307E\u3059\u3002").addDropdown((dropdown) => dropdown.addOption("outline", "\u67A0\u7DDA").addOption("bar", "\u5DE6\u7AEF\u306E\u30D0\u30FC").setValue(this.plugin.settings.activePaneHighlightStyle).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u5F37\u8ABF\u30B9\u30BF\u30A4\u30EB").setDesc("\u30DA\u30A4\u30F3\u5168\u4F53\u3092\u56F2\u3080\u304B\u3001\u5DE6\u7AEF\u306E\u30D0\u30FC\u3060\u3051\u306B\u3059\u308B\u304B\u3092\u9078\u3073\u307E\u3059\u3002").addDropdown((dropdown) => dropdown.addOption("outline", "\u67A0\u7DDA").addOption("bar", "\u5DE6\u7AEF\u306E\u30D0\u30FC").setValue(this.plugin.settings.activePaneHighlightStyle).onChange(async (value) => {
       this.plugin.settings.activePaneHighlightStyle = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u5F37\u8ABF\u8272").setDesc("\u3044\u305A\u308C\u3082Obsidian\u306E\u30C6\u30FC\u30DE\u5909\u6570\u3067\u3059\u3002\u30C6\u30FC\u30DE\u3068\u30E9\u30A4\u30C8/\u30C0\u30FC\u30AF\u306B\u8FFD\u5F93\u3057\u307E\u3059\u3002").addDropdown((dropdown) => {
+    new import_obsidian2.Setting(containerEl).setName("\u5F37\u8ABF\u8272").setDesc("\u3044\u305A\u308C\u3082Obsidian\u306E\u30C6\u30FC\u30DE\u5909\u6570\u3067\u3059\u3002\u30C6\u30FC\u30DE\u3068\u30E9\u30A4\u30C8/\u30C0\u30FC\u30AF\u306B\u8FFD\u5F93\u3057\u307E\u3059\u3002").addDropdown((dropdown) => {
       for (const [value, { label }] of Object.entries(PANE_ACCENT_COLORS)) {
         dropdown.addOption(value, label);
       }
@@ -588,57 +650,57 @@ var JapaneseNovelToolSettingTab = class extends import_obsidian.PluginSettingTab
         await this.plugin.saveSettingsAndRefresh();
       });
     });
-    new import_obsidian.Setting(containerEl).setName("\u67A0\u7DDA\u306E\u592A\u3055").setDesc("\u300C\u67A0\u7DDA\u300D\u30B9\u30BF\u30A4\u30EB\u306E\u3068\u304D\u306E\u7DDA\u306E\u592A\u3055\uFF08px\uFF09\u3067\u3059\u3002").addSlider((slider) => slider.setLimits(1, 8, 1).setDynamicTooltip().setValue(this.plugin.settings.activePaneOutlineWidth).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u67A0\u7DDA\u306E\u592A\u3055").setDesc("\u300C\u67A0\u7DDA\u300D\u30B9\u30BF\u30A4\u30EB\u306E\u3068\u304D\u306E\u7DDA\u306E\u592A\u3055\uFF08px\uFF09\u3067\u3059\u3002").addSlider((slider) => slider.setLimits(1, 8, 1).setDynamicTooltip().setValue(this.plugin.settings.activePaneOutlineWidth).onChange(async (value) => {
       this.plugin.settings.activePaneOutlineWidth = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u5DE6\u7AEF\u306E\u30D0\u30FC\u306E\u592A\u3055").setDesc("\u300C\u5DE6\u7AEF\u306E\u30D0\u30FC\u300D\u30B9\u30BF\u30A4\u30EB\u306E\u3068\u304D\u306E\u30D0\u30FC\u306E\u592A\u3055\uFF08px\uFF09\u3067\u3059\u3002").addSlider((slider) => slider.setLimits(1, 16, 1).setDynamicTooltip().setValue(this.plugin.settings.activePaneBarWidth).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u5DE6\u7AEF\u306E\u30D0\u30FC\u306E\u592A\u3055").setDesc("\u300C\u5DE6\u7AEF\u306E\u30D0\u30FC\u300D\u30B9\u30BF\u30A4\u30EB\u306E\u3068\u304D\u306E\u30D0\u30FC\u306E\u592A\u3055\uFF08px\uFF09\u3067\u3059\u3002").addSlider((slider) => slider.setLimits(1, 16, 1).setDynamicTooltip().setValue(this.plugin.settings.activePaneBarWidth).onChange(async (value) => {
       this.plugin.settings.activePaneBarWidth = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u30AB\u30FC\u30BD\u30EB\u884C\u3092\u5F37\u8ABF").setDesc("\u30D5\u30A9\u30FC\u30AB\u30B9\u4E2D\u306E\u30A8\u30C7\u30A3\u30BF\u3067\u3001\u30AB\u30FC\u30BD\u30EB\u306E\u3042\u308B\u884C\u306B\u80CC\u666F\u8272\u3092\u4ED8\u3051\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.highlightActiveLine).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u30AB\u30FC\u30BD\u30EB\u884C\u3092\u5F37\u8ABF").setDesc("\u30D5\u30A9\u30FC\u30AB\u30B9\u4E2D\u306E\u30A8\u30C7\u30A3\u30BF\u3067\u3001\u30AB\u30FC\u30BD\u30EB\u306E\u3042\u308B\u884C\u306B\u80CC\u666F\u8272\u3092\u4ED8\u3051\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.highlightActiveLine).onChange(async (value) => {
       this.plugin.settings.highlightActiveLine = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u5206\u5272\u3057\u3066\u3044\u308B\u3068\u304D\u3060\u3051\u5F37\u8ABF").setDesc("\u8868\u793A\u4E2D\u306E\u30A8\u30C7\u30A3\u30BF\u304C2\u3064\u4EE5\u4E0A\u306E\u3068\u304D\u3060\u3051\u3001\u4E0A\u306E\u5F37\u8ABF\u3092\u6709\u52B9\u306B\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.highlightOnlyWhenSplit).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u5206\u5272\u3057\u3066\u3044\u308B\u3068\u304D\u3060\u3051\u5F37\u8ABF").setDesc("\u8868\u793A\u4E2D\u306E\u30A8\u30C7\u30A3\u30BF\u304C2\u3064\u4EE5\u4E0A\u306E\u3068\u304D\u3060\u3051\u3001\u4E0A\u306E\u5F37\u8ABF\u3092\u6709\u52B9\u306B\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.highlightOnlyWhenSplit).onChange(async (value) => {
       this.plugin.settings.highlightOnlyWhenSplit = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u6587\u5B57\u6570\u30AB\u30A6\u30F3\u30C8").setHeading();
-    new import_obsidian.Setting(containerEl).setName("\u6587\u5B57\u6570\u3092\u8868\u793A").setDesc("\u5358\u8A9E\u6570\u3067\u306F\u306A\u304F\u3001\u65E5\u672C\u8A9E\u5C0F\u8AAC\u5411\u3051\u306E\u6587\u5B57\u6570\u3092\u30B9\u30C6\u30FC\u30BF\u30B9\u30D0\u30FC\u306B\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableCharacterCount).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u6587\u5B57\u6570\u30AB\u30A6\u30F3\u30C8").setHeading();
+    new import_obsidian2.Setting(containerEl).setName("\u6587\u5B57\u6570\u3092\u8868\u793A").setDesc("\u5358\u8A9E\u6570\u3067\u306F\u306A\u304F\u3001\u65E5\u672C\u8A9E\u5C0F\u8AAC\u5411\u3051\u306E\u6587\u5B57\u6570\u3092\u30B9\u30C6\u30FC\u30BF\u30B9\u30D0\u30FC\u306B\u8868\u793A\u3057\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.enableCharacterCount).onChange(async (value) => {
       this.plugin.settings.enableCharacterCount = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u63A5\u982D\u8F9E").setDesc("\u30B9\u30C6\u30FC\u30BF\u30B9\u30D0\u30FC\u306E\u6587\u5B57\u6570\u306E\u524D\u306B\u8868\u793A\u3059\u308B\u6587\u5B57\u5217\u3067\u3059\u3002").addText((text) => text.setPlaceholder("\u306A\u3057").setValue(this.plugin.settings.countPrefix).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u63A5\u982D\u8F9E").setDesc("\u30B9\u30C6\u30FC\u30BF\u30B9\u30D0\u30FC\u306E\u6587\u5B57\u6570\u306E\u524D\u306B\u8868\u793A\u3059\u308B\u6587\u5B57\u5217\u3067\u3059\u3002").addText((text) => text.setPlaceholder("\u306A\u3057").setValue(this.plugin.settings.countPrefix).onChange(async (value) => {
       this.plugin.settings.countPrefix = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u63A5\u5C3E\u8F9E").setDesc("\u30B9\u30C6\u30FC\u30BF\u30B9\u30D0\u30FC\u306E\u6587\u5B57\u6570\u306E\u5F8C\u306B\u8868\u793A\u3059\u308B\u6587\u5B57\u5217\u3067\u3059\u3002").addText((text) => text.setPlaceholder("\u6587\u5B57").setValue(this.plugin.settings.countSuffix).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u63A5\u5C3E\u8F9E").setDesc("\u30B9\u30C6\u30FC\u30BF\u30B9\u30D0\u30FC\u306E\u6587\u5B57\u6570\u306E\u5F8C\u306B\u8868\u793A\u3059\u308B\u6587\u5B57\u5217\u3067\u3059\u3002").addText((text) => text.setPlaceholder("\u6587\u5B57").setValue(this.plugin.settings.countSuffix).onChange(async (value) => {
       this.plugin.settings.countSuffix = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u898B\u51FA\u3057\u6A2A\u306B\u30BB\u30AF\u30B7\u30E7\u30F3\u6587\u5B57\u6570\u3092\u8868\u793A").setDesc("\u5404\u898B\u51FA\u3057\u304B\u3089\u3001\u6B21\u306E\u540C\u3058\u968E\u5C64\u4EE5\u4E0A\u306E\u898B\u51FA\u3057\u307E\u3067\u3092\u6570\u3048\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.showHeadingCounts).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u898B\u51FA\u3057\u6A2A\u306B\u30BB\u30AF\u30B7\u30E7\u30F3\u6587\u5B57\u6570\u3092\u8868\u793A").setDesc("\u5404\u898B\u51FA\u3057\u304B\u3089\u3001\u6B21\u306E\u540C\u3058\u968E\u5C64\u4EE5\u4E0A\u306E\u898B\u51FA\u3057\u307E\u3067\u3092\u6570\u3048\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.showHeadingCounts).onChange(async (value) => {
       this.plugin.settings.showHeadingCounts = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("\u30AB\u30A6\u30F3\u30C8\u5BFE\u8C61").setHeading();
+    new import_obsidian2.Setting(containerEl).setName("\u30AB\u30A6\u30F3\u30C8\u5BFE\u8C61").setHeading();
     this.addCountToggle("\u7A7A\u767D\u3092\u6570\u3048\u306A\u3044", "excludeWhitespaceFromCount");
     this.addCountToggle("\u6539\u884C\u3092\u6570\u3048\u306A\u3044", "excludeNewlinesFromCount");
     this.addCountToggle("\u30EB\u30D3\u3068\u508D\u70B9\u306E\u8A18\u6CD5\u3092\u6570\u3048\u306A\u3044", "excludeRubyFromCount");
     this.addCountToggle("Obsidian\u306ECallout\u3092\u6570\u3048\u306A\u3044", "excludeCalloutsFromCount");
     this.addCountToggle("Markdown\u30B3\u30E1\u30F3\u30C8\u3092\u6570\u3048\u306A\u3044", "excludeCommentsFromCount");
     this.addCountToggle("\u30D5\u30ED\u30F3\u30C8\u30DE\u30BF\u30FC\u3092\u6570\u3048\u306A\u3044", "excludeFrontmatterFromCount");
-    new import_obsidian.Setting(containerEl).setName("\u898B\u51FA\u3057\u3092\u6587\u5B57\u6570\u304B\u3089\u9664\u5916").setDesc("# \u898B\u51FA\u3057\u884C\u5168\u4F53\u3092\u6587\u5B57\u6570\u306B\u542B\u3081\u307E\u305B\u3093\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.excludeHeadingsFromCount).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("\u898B\u51FA\u3057\u3092\u6587\u5B57\u6570\u304B\u3089\u9664\u5916").setDesc("# \u898B\u51FA\u3057\u884C\u5168\u4F53\u3092\u6587\u5B57\u6570\u306B\u542B\u3081\u307E\u305B\u3093\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.excludeHeadingsFromCount).onChange(async (value) => {
       this.plugin.settings.excludeHeadingsFromCount = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
-    new import_obsidian.Setting(containerEl).setName("Markdown\u5236\u5FA1\u6587\u5B57\u3092\u9664\u5916").setDesc("\u898B\u51FA\u3057\u8A18\u53F7\u3001\u5F37\u8ABF\u8A18\u53F7\u3001\u30EA\u30F3\u30AF\u8A18\u6CD5\u306A\u3069\u3092\u3067\u304D\u308B\u3060\u3051\u672C\u6587\u3060\u3051\u306B\u3057\u3066\u6570\u3048\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.excludeMarkdownControlsFromCount).onChange(async (value) => {
+    new import_obsidian2.Setting(containerEl).setName("Markdown\u5236\u5FA1\u6587\u5B57\u3092\u9664\u5916").setDesc("\u898B\u51FA\u3057\u8A18\u53F7\u3001\u5F37\u8ABF\u8A18\u53F7\u3001\u30EA\u30F3\u30AF\u8A18\u6CD5\u306A\u3069\u3092\u3067\u304D\u308B\u3060\u3051\u672C\u6587\u3060\u3051\u306B\u3057\u3066\u6570\u3048\u307E\u3059\u3002").addToggle((toggle) => toggle.setValue(this.plugin.settings.excludeMarkdownControlsFromCount).onChange(async (value) => {
       this.plugin.settings.excludeMarkdownControlsFromCount = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
   }
   addCountToggle(name, key) {
-    new import_obsidian.Setting(this.containerEl).setName(name).addToggle((toggle) => toggle.setValue(this.plugin.settings[key]).onChange(async (value) => {
+    new import_obsidian2.Setting(this.containerEl).setName(name).addToggle((toggle) => toggle.setValue(this.plugin.settings[key]).onChange(async (value) => {
       this.plugin.settings[key] = value;
       await this.plugin.saveSettingsAndRefresh();
     }));
@@ -646,7 +708,7 @@ var JapaneseNovelToolSettingTab = class extends import_obsidian.PluginSettingTab
 };
 
 // src/timestampSuggest.ts
-var import_obsidian2 = require("obsidian");
+var import_obsidian3 = require("obsidian");
 
 // src/timestamp.ts
 var WEEKDAYS = ["\u65E5", "\u6708", "\u706B", "\u6C34", "\u6728", "\u91D1", "\u571F"];
@@ -717,7 +779,7 @@ function orderTimestampFormats(kind, recentIds) {
 }
 
 // src/timestampSuggest.ts
-var TimestampSuggest = class extends import_obsidian2.EditorSuggest {
+var TimestampSuggest = class extends import_obsidian3.EditorSuggest {
   constructor(plugin) {
     super(plugin.app);
     this.plugin = plugin;
@@ -754,7 +816,7 @@ var TimestampSuggest = class extends import_obsidian2.EditorSuggest {
 };
 
 // src/toc.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 var AUTO_SCROLL_GRACE = 500;
 var SCROLL_CONTINUATION = 300;
 var POINTER_MOVE_THRESHOLD = 5;
@@ -891,7 +953,7 @@ var FloatingToc = class {
   }
   findView(scroller) {
     for (const leaf of this.plugin.app.workspace.getLeavesOfType("markdown")) {
-      if (leaf.view instanceof import_obsidian3.MarkdownView && leaf.view.contentEl.contains(scroller)) return leaf.view;
+      if (leaf.view instanceof import_obsidian4.MarkdownView && leaf.view.contentEl.contains(scroller)) return leaf.view;
     }
     return null;
   }
@@ -1002,7 +1064,7 @@ function clampWidth(value, min, max, fallback) {
   if (!Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, Math.round(value)));
 }
-var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
+var JapaneseNovelToolPlugin = class extends import_obsidian5.Plugin {
   constructor() {
     super(...arguments);
     this.headingSectionCache = /* @__PURE__ */ new Map();
@@ -1116,7 +1178,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
     observe(document);
     this.app.workspace.onLayoutReady(() => this.app.workspace.iterateAllLeaves((leaf) => observe(leaf.view.containerEl.ownerDocument)));
     this.registerEvent(this.app.workspace.on("window-open", (_win, win) => observe(win.document)));
-    this.registerEvent(this.app.workspace.on("editor-change", (_editor, info) => toc.suppress(info instanceof import_obsidian4.MarkdownView ? info : void 0)));
+    this.registerEvent(this.app.workspace.on("editor-change", (_editor, info) => toc.suppress(info instanceof import_obsidian5.MarkdownView ? info : void 0)));
     this.registerEvent(this.app.workspace.on("file-open", () => toc.suppress()));
     this.registerEvent(this.app.workspace.on("layout-change", () => toc.suppress()));
   }
@@ -1193,10 +1255,10 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
    */
   getActivePaneView() {
     const workspace = this.app.workspace;
-    const active = workspace.getActiveViewOfType(import_obsidian4.MarkdownView);
+    const active = workspace.getActiveViewOfType(import_obsidian5.MarkdownView);
     if (active && active.leaf.getRoot() === workspace.rootSplit) return active;
     const lastEditor = workspace.activeEditor;
-    if (lastEditor instanceof import_obsidian4.MarkdownView && lastEditor.leaf.getRoot() === workspace.rootSplit) {
+    if (lastEditor instanceof import_obsidian5.MarkdownView && lastEditor.leaf.getRoot() === workspace.rootSplit) {
       return lastEditor;
     }
     return null;
@@ -1215,7 +1277,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
       this.statusBarItem.hide();
       return;
     }
-    const view = this.app.workspace.getActiveViewOfType(import_obsidian4.MarkdownView);
+    const view = this.app.workspace.getActiveViewOfType(import_obsidian5.MarkdownView);
     if (!view) {
       this.statusBarItem.hide();
       return;
@@ -1510,7 +1572,7 @@ var JapaneseNovelToolPlugin = class extends import_obsidian4.Plugin {
       return;
     }
     const file = this.app.vault.getAbstractFileByPath(context.sourcePath);
-    if (!(file instanceof import_obsidian4.TFile) || file.extension !== "md") {
+    if (!(file instanceof import_obsidian5.TFile) || file.extension !== "md") {
       return;
     }
     const sections = await this.getCachedHeadingSections(file);
@@ -1728,12 +1790,13 @@ function removeMarkupFromSelection(editor, enableKakuyomuEmphasis) {
   if (selection.length === 0) return;
   const from = editor.getCursor("from");
   const to = editor.getCursor("to");
-  editor.replaceSelection(removeSelectedNovelMarkup(
+  const removed = removeSelectedNovelMarkup(
     editor.getLine(from.line).slice(0, from.ch),
     selection,
     editor.getLine(to.line).slice(to.ch),
     enableKakuyomuEmphasis
-  ));
+  );
+  editor.replaceSelection(removed === selection || !removed.includes("#") ? removed : followRenamedHeadings(editor.getValue(), editor.posToOffset(from), editor.posToOffset(to), removed));
 }
 function copyHeadingSection(editor, includeHeading) {
   const source = editor.getValue();
@@ -1743,12 +1806,12 @@ function copyHeadingSection(editor, includeHeading) {
   const startLine = range.kind === "section" && !includeHeading ? range.bodyStartLine : range.headingLine;
   const text = lines.slice(startLine, range.endLine).join("\n").replace(/\n+$/, "");
   if (text.length === 0) {
-    new import_obsidian4.Notice("\u30B3\u30D4\u30FC\u3059\u308B\u672C\u6587\u304C\u3042\u308A\u307E\u305B\u3093");
+    new import_obsidian5.Notice("\u30B3\u30D4\u30FC\u3059\u308B\u672C\u6587\u304C\u3042\u308A\u307E\u305B\u3093");
     return;
   }
   const successMessage = range.kind === "document" ? "\u5168\u6587\u3092\u30B3\u30D4\u30FC\u3057\u307E\u3057\u305F(\u898B\u51FA\u3057\u306A\u3057)" : range.kind === "preamble" ? "\u524D\u6587\u3092\u30B3\u30D4\u30FC\u3057\u307E\u3057\u305F" : includeHeading ? "\u30BB\u30AF\u30B7\u30E7\u30F3\u3092\u30B3\u30D4\u30FC\u3057\u307E\u3057\u305F(\u898B\u51FA\u3057\u3092\u542B\u3080)" : "\u30BB\u30AF\u30B7\u30E7\u30F3\u3092\u30B3\u30D4\u30FC\u3057\u307E\u3057\u305F(\u898B\u51FA\u3057\u3092\u9664\u304F)";
   void navigator.clipboard.writeText(text).then(
-    () => new import_obsidian4.Notice(successMessage),
-    () => new import_obsidian4.Notice("\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u3078\u306E\u30B3\u30D4\u30FC\u306B\u5931\u6557\u3057\u307E\u3057\u305F")
+    () => new import_obsidian5.Notice(successMessage),
+    () => new import_obsidian5.Notice("\u30AF\u30EA\u30C3\u30D7\u30DC\u30FC\u30C9\u3078\u306E\u30B3\u30D4\u30FC\u306B\u5931\u6557\u3057\u307E\u3057\u305F")
   );
 }

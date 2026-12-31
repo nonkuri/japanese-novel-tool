@@ -8,6 +8,7 @@ Obsidian 用の日本語小説執筆補助プラグイン。字下げ表示、�
 | --- | --- |
 | `src/main.ts` | プラグイン本体。CodeMirror の ViewPlugin / Decoration、Reading view の後処理、コマンド登録 |
 | `src/parser.ts` | ルビ・傍点記法（`｜漢字《ふりがな》` / `《《傍点》》`）の解析 |
+| `src/headingLinks.ts` | ルビ・傍点の除去で変わった見出しに、同じノートの見出しリンクを合わせる |
 | `src/count.ts` | 文字数カウントと見出しセクションの範囲計算 |
 | `src/timestamp.ts` | `@now` / `@td` / `@tm` の検出、日時の形式、候補の並び順 |
 | `src/timestampSuggest.ts` | タイムスタンプの入力候補（Obsidian の `EditorSuggest`） |
@@ -32,7 +33,8 @@ npm run dev     # watch ビルド
 - 行末の改行マーク（`↵`）は widget として挿入するが、通常の文字として扱うと行が右端まで埋まったときにマークだけ折り返される。`styles.css` の `.jnt-line-break-mark` を幅ゼロの `inline-block` にしてぶら下げ表示にすることで回避している
 - 長文ファイルの性能に配慮する。文字数カウントや見出しカウントは全文の再解析を避け、差分・キャッシュで処理している
 - 見出し横の文字数の差分は、入力した文字ではなく編集した行全体を前後で数えて求める（`countLineDelta`）。差分で計算するのは、ふつうの本文と行内で閉じたルビ・傍点の行だけに限り、それ以外は `null` を返して全体を数え直す（入力が止まってから1回）。例外を個別に足して差分の対象を広げない。数え方の規則を変えたら、`countLineDelta` と `createContextualLineTest` も見直す
-- 選択範囲のルビ・傍点除去では、両端の行の選択外の文字列も `removeSelectedNovelMarkup` に渡す。`linkTargets` はウィキリンクのリンク先と区切り、1行の Markdown 形式の内部リンクの `.md` パス（見出しを含む）を出現順に返す。表示名は除去対象に残す。Markdown 形式の外部URL・画像・複数行リンク・参照形式は対象外。保護範囲は除去コマンド専用で、表示・文字数・目次には適用しない
+- 選択範囲のルビ・傍点除去では、両端の行の選択外の文字列も `removeSelectedNovelMarkup` に渡す。`linkTargets` はウィキリンクのリンク先と区切り、1行の Markdown 形式の内部リンクの `.md` パス（見出しを含む）と `#見出し` を出現順に返す。表示名は除去対象に残す。Markdown 形式の外部URL・画像・複数行リンク・参照形式と、表示名に `[ ]` を含むもの・タイトルの括弧が対にならないものは対象外。保護範囲は除去コマンド専用で、表示・文字数・目次には適用しない
+- 同じノートの見出しリンク（`#見出し`）は、いったん保護したうえで、除去の前後で文字列が変わった見出しを指すものだけを `followRenamedHeadings` で書き換える。見出しとの照合は Obsidian の `stripHeading` に合わせる。選択範囲の外は書き換えない
 - フローティング目次の見出しは `metadataCache` から取り、スクロールのたびに全文を解析しない。現在位置は、編集・閲覧の両モードで行番号を返す `currentMode.getScroll()` で判定する
 - フローティング目次は、入力・ファイルを開く・モード切り替えに伴う自動スクロールでは出さない（`FloatingToc.suppress`）。表示位置は、非表示から表示に変わるときにだけ決める
 - `src/count.ts` で frontmatter を除外するのは、ノートの先頭から始まるテキストを渡すとき（`startsAtTop`）だけ。セクション本文や途中からの選択範囲は、先頭が `---` でも frontmatter とみなさない。先頭からの選択範囲が frontmatter 全体を含むかは、選択文字列ではなくノート全文で判定する（`selectionCoversFrontmatter`）

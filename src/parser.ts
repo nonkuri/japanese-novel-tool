@@ -13,7 +13,14 @@ const LINK_TARGET_PATTERN = "\\[\\[[^\\[\\]|\\r\\n]*\\|(?=[^\\[\\]\\r\\n]*\\]\\]
 const RUBY_SCAN_REGEXP = new RegExp(LINK_TARGET_PATTERN + "|" + NOVEL_RUBY_REGEXP.source, "gm");
 const NOVEL_MARKUP_REGEXP = new RegExp(KAKUYOMU_EMPHASIS_REGEXP.source + "|" + RUBY_SCAN_REGEXP.source, "gm");
 
-type LinkTargets = Generator<{ from: number; to: number }, void>;
+// from と to は保護する範囲。path は区切りや山括弧を除いたリンク先で、pathFrom から始まる。
+type LinkTargets = Generator<{
+  from: number;
+  to: number;
+  type: "wiki" | "markdown" | "bracketed";
+  path: string;
+  pathFrom: number;
+}, void>;
 
 type MarkupMatch = { from: number; to: number } & (
   | { type: "emphasis"; text: string }
@@ -112,18 +119,21 @@ function notePathLength(destination: string): number {
   const path = raw.trim().replace(/^<([^<>]+)>$/, "$1");
   // URL のスキーム・プロトコル相対 URL を除き、見出しやクエリより前の拡張子を見る。
   if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path)) return 0;
-  return /^[^?#<>]+\.md(?:[?#][^<>]*)?$/i.test(path) ? raw.length : 0;
+  // # で始まるリンク先は、同じノートの見出しやブロックを指す。
+  return /^(?:[^?#<>]+\.md(?:[?#][^<>]*)?|#[^<>]+)$/i.test(path) ? raw.length : 0;
 }
 
 /** ウィキリンクと Markdown 形式のノートリンクの保護範囲を、選択範囲の先頭を基準に出現順で返す。 */
-function* linkTargets(source: string, offset: number): LinkTargets {
+export function* linkTargets(source: string, offset: number): LinkTargets {
   const wiki = /\[\[[^\[\]|\r\n]*(?:\|(?=[^\[\]\r\n]*\]\])|\]\])/;
   const markdown = /\[(?:\\[^\r\n]|[^\[\]\\\r\n])*\]\(/;
   const pattern = new RegExp(wiki.source + "|" + markdown.source, "g");
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(source)) !== null) {
     if (match[0].startsWith("[[")) {
-      yield { from: match.index - offset, to: pattern.lastIndex - offset };
+      const from = match.index - offset;
+      const path = match[0].slice(2).replace(/(?:\\?\||\]\])$/, "");
+      yield { from, to: pattern.lastIndex - offset, type: "wiki", path, pathFrom: from + 2 };
       continue;
     }
 
@@ -135,7 +145,15 @@ function* linkTargets(source: string, offset: number): LinkTargets {
     if (end < 0) continue;
     const length = notePathLength(source.slice(start, end));
     if (!length) continue;
-    yield { from: start - offset, to: start + length - offset };
+    const from = start - offset;
+    const [, prefix, path] = /^([ \t]*<?)(.*?)>?[ \t]*$/.exec(source.slice(start, start + length))!;
+    yield {
+      from,
+      to: from + length,
+      type: prefix.endsWith("<") ? "bracketed" : "markdown",
+      path,
+      pathFrom: from + prefix.length
+    };
     pattern.lastIndex = end + 1;
   }
 }

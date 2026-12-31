@@ -82,10 +82,20 @@ when markup is excluded.
 | `Copy current section (with heading)` | Copies the heading section the cursor is in, including the heading line, to the clipboard. Nested sub-sections are included. |
 | `Copy current section (without heading)` | The same, but excludes the heading line itself. |
 
-The removal command preserves wiki link targets and paths to local `.md` notes in
-single-line Markdown links, even when only part of the link is selected. For example,
+The removal command preserves wiki link targets, and in single-line Markdown links it
+preserves paths to local `.md` notes and links to headings in the same note
+(`[text](#heading)`), even when only part of the link is selected. For example,
 `[月《つき》](月《つき》.md)` becomes `[月](月《つき》.md)`. This protection for
 Markdown links excludes external URLs, images, multiline links, and reference links.
+It also excludes links whose text contains square brackets, such as `[Part [1]](note.md)`,
+and links with an unpaired parenthesis in the title, such as `[text](note.md "a (b")`.
+
+If the selection also contains the heading that a same-note link (`[[#heading]]` or
+`[text](#heading)`) points to, the link is updated to match the heading. Links outside
+the selection are never changed, so select the whole note when removing ruby from a
+heading that is linked from elsewhere in the note. Links from other notes to that
+heading (such as `[[note#heading]]`) are not updated even then, and will no longer
+reach the heading; fix them by hand.
 
 In a file with no headings, both copy commands copy the whole document. If the file
 has headings but the cursor sits before the first one, the text from the beginning
@@ -296,9 +306,13 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 | `Copy current section (with heading)`           | カーソルが属する見出しセクションを、見出し行を含めてクリップボードにコピーします。配下の小見出しも含みます。 |
 | `Copy current section (without heading)`        | 同上ですが、カーソルが属する見出し行だけを除いてコピーします。配下の小見出しは含みます。 |
 
-ルビ・傍点の除去では、ウィキリンクと1行の Markdown 形式の内部リンク（`[表示名](ファイル名.md)`）で、リンク先を保持します。リンクの一部だけを選択した場合も同じです。
+ルビ・傍点の除去では、ウィキリンクと1行の Markdown 形式の内部リンク（`[表示名](ファイル名.md)` と、同じノートの見出しへの `[表示名](#見出し)`）で、リンク先を保持します。リンクの一部だけを選択した場合も同じです。
 
-たとえば `[月《つき》](月《つき》.md)` 全体を選択して除去すると、表示名のルビだけが外れ、`[月](月《つき》.md)` になります。Markdown形式の外部URL、画像、複数行リンク、参照形式のリンクは保護の対象外です。
+たとえば `[月《つき》](月《つき》.md)` 全体を選択して除去すると、表示名のルビだけが外れ、`[月](月《つき》.md)` になります。Markdown形式の外部URL、画像、複数行リンク、参照形式のリンクは保護の対象外です。`[第1章[改]](ファイル名.md)` のように表示名に `[ ]` を含むリンクと、`[表示名](ファイル名.md "夜(1")` のようにタイトルの括弧が対になっていないリンクも対象外で、リンク先のルビ・傍点記法も取り除かれます。
+
+同じノートの見出しへのリンク（`[[#見出し]]` と `[表示名](#見出し)`）は、その見出しも一緒に選択していれば、ルビを外した後の見出しに合わせて書き換えます。選択範囲の外にあるリンクは変更しません。同じノートのほかの場所からリンクしている見出しのルビを外すときは、ノート全体を選択してください。
+
+別のノートからその見出しへのリンク（`[[ノート名#見出し]]` など）は、ノート全体を選択しても書き換えません。見出しのルビ・傍点を外すと、そのリンクからは見出しへ移動できなくなるので、手動で直してください。
 
 見出しセクションのコピーは、カーソル位置に応じて対象が変わります。
 
@@ -457,7 +471,7 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 - 「フロントマターを数えない」設定を追加（既定はオン）。フロントマターのあるノートでは、ステータスバーの文字数がこれまでより少なくなります
 - テキストを選択・解除しても、編集するかノートを切り替えるまでステータスバーの文字数が変わらない不具合を修正
 - `[[人物/花子|花子]]と月《つき》` のように、表示名を付けたリンクとルビが同じ行にあると、ライブプレビューでルビが余分な範囲に付く不具合を修正。同じ行でルビと傍点の除去を行うと、リンクの一部だけを選択した場合も含めてリンクの `|` が消える不具合と、文字数のずれも修正。表示名がないウィキリンクでもリンク先を保持します
-- ルビ・傍点の除去時に、1行の Markdown 形式の内部リンクで `.md` ファイル名に含まれるルビ・傍点記法まで消える不具合を修正
+- ルビ・傍点の除去時に、1行の Markdown 形式の内部リンクで `.md` ファイル名や、同じノートの見出しへのリンク先（`#見出し`）に含まれるルビ・傍点記法まで消える不具合を修正。見出しも一緒に選択した場合は、同じノートの見出しへのリンクを、ルビを外した後の見出しに合わせます
 - ルビの読み・コメント・リンク先などを編集したときに、数えないはずの文字が見出し横の文字数に加算・減算される不具合を修正。Markdown制御文字を除外する場合の、傍点付きの番号や複数行リンクの集計も修正
 
 ### [0.1.12] - 2026-12-26

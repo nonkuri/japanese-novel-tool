@@ -14,6 +14,7 @@ import {
   HeadingSection,
   selectionCoversFrontmatter
 } from "./count";
+import { followRenamedHeadings } from "./headingLinks";
 import { parseNovelMarkup, removeSelectedNovelMarkup, scanNovelMarkup } from "./parser";
 import {
   DEFAULT_SETTINGS,
@@ -888,12 +889,15 @@ function removeMarkupFromSelection(editor: Editor, enableKakuyomuEmphasis: boole
   if (selection.length === 0) return;
   const from = editor.getCursor("from");
   const to = editor.getCursor("to");
-  editor.replaceSelection(removeSelectedNovelMarkup(
+  const removed = removeSelectedNovelMarkup(
     editor.getLine(from.line).slice(0, from.ch),
     selection,
     editor.getLine(to.line).slice(to.ch),
     enableKakuyomuEmphasis
-  ));
+  );
+  editor.replaceSelection(removed === selection || !removed.includes("#")
+    ? removed
+    : followRenamedHeadings(editor.getValue(), editor.posToOffset(from), editor.posToOffset(to), removed));
 }
 
 function copyHeadingSection(editor: Editor, includeHeading: boolean): void {

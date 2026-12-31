@@ -18,7 +18,13 @@ runInNewContext(outputFiles[0].text, {
   module,
   exports: module.exports,
   require: (name) => name === "obsidian"
-    ? { Plugin: class {}, PluginSettingTab: class {}, EditorSuggest: class { setInstructions() {} } }
+    ? {
+      Plugin: class {},
+      PluginSettingTab: class {},
+      EditorSuggest: class { setInstructions() {} },
+      stripHeading: (text) => text.replace(/[!"#$%&()*+,.:;<=>?@^`{|}~/[\]\\\r\n]/g, " ").replace(/\s+/g, " ").trim(),
+      stripHeadingForLink: (text) => text.replace(/[:#|^\\\r\n]|%%|\[\[|]]/g, " ").replace(/\s+/g, " ").trim()
+    }
     : require(name),
   window: {
     setTimeout: (callback) => { timers.set(++timerId, callback); return timerId; },

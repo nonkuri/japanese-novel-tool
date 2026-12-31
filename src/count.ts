@@ -402,7 +402,7 @@ export function selectionCoversFrontmatter(source: string, selectionLength: numb
 }
 
 /** ノート全文以外を渡すときは、startLine に 0 を指定して frontmatter の判定を省く。 */
-function findHeadings(lines: string[], startLine = getFrontmatterLineCount(lines)): Heading[] {
+export function findHeadings(lines: string[], startLine = getFrontmatterLineCount(lines)): Heading[] {
   const headings: Heading[] = [];
   let fenceMarker: string | null = null;
 
@@ -448,7 +448,7 @@ function findHeadings(lines: string[], startLine = getFrontmatterLineCount(lines
   return headings;
 }
 
-function splitLines(source: string): string[] {
+export function splitLines(source: string): string[] {
   return source.split(/\r\n|\r|\n/);
 }
 
