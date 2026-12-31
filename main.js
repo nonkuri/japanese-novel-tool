@@ -712,7 +712,9 @@ var import_obsidian3 = require("obsidian");
 
 // src/timestamp.ts
 var WEEKDAYS = ["\u65E5", "\u6708", "\u706B", "\u6C34", "\u6728", "\u91D1", "\u571F"];
+var ENGLISH_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 var KANJI_DIGITS = ["\u3007", "\u4E00", "\u4E8C", "\u4E09", "\u56DB", "\u4E94", "\u516D", "\u4E03", "\u516B", "\u4E5D"];
+var KANJI_UNITS = [[1e4, "\u4E07"], [1e3, "\u5343"], [100, "\u767E"], [10, "\u5341"]];
 var TRIGGER_PATTERN = /(?:^|[^A-Za-z0-9._%+@-])@(now|td|tm)$/;
 var pad = (value) => String(value).padStart(2, "0");
 var hyphenDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -720,26 +722,49 @@ var slashDate = (d) => `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getD
 var monthDay = (d) => `${d.getMonth() + 1}\u6708${d.getDate()}\u65E5`;
 var kanjiUnitDate = (d) => `${d.getFullYear()}\u5E74${monthDay(d)}`;
 var weekdayDate = (d) => `${kanjiUnitDate(d)}\uFF08${WEEKDAYS[d.getDay()]}\uFF09`;
-var eraDate = (d) => {
+var englishWeekdayDate = (d) => `${hyphenDate(d)} (${ENGLISH_WEEKDAYS[d.getDay()]})`;
+function getJapaneseEra(d) {
   var _a, _b, _c, _d;
   const parts = new Intl.DateTimeFormat("ja-JP-u-ca-japanese", { era: "long", year: "numeric" }).formatToParts(d);
   const era = (_b = (_a = parts.find((part) => part.type === "era")) == null ? void 0 : _a.value) != null ? _b : "";
   const year = (_d = (_c = parts.find((part) => part.type === "year")) == null ? void 0 : _c.value) != null ? _d : "";
-  return `${era}${year === "1" ? "\u5143" : year}\u5E74${monthDay(d)}`;
+  return { era, year: year === "1" ? "\u5143" : year };
+}
+var eraDate = (d) => {
+  const { era, year } = getJapaneseEra(d);
+  return `${era}${year}\u5E74${monthDay(d)}`;
 };
 function toKanjiNumber(value) {
-  const tens = Math.floor(value / 10);
-  const ones = value % 10;
-  return (tens > 1 ? KANJI_DIGITS[tens] : "") + (tens > 0 ? "\u5341" : "") + (ones > 0 ? KANJI_DIGITS[ones] : "");
+  for (const [base, unit] of KANJI_UNITS) {
+    if (value < base) continue;
+    const leading = Math.floor(value / base);
+    const remainder = value % base;
+    const prefix = leading === 1 && base < 1e4 ? "" : toKanjiNumber(leading);
+    return prefix + unit + (remainder === 0 ? "" : toKanjiNumber(remainder));
+  }
+  return KANJI_DIGITS[value];
 }
+var kanjiNumeralMonthDay = (d) => `${toKanjiNumber(d.getMonth() + 1)}\u6708${toKanjiNumber(d.getDate())}\u65E5`;
 var kanjiNumeralDate = (d) => {
   const year = Array.from(String(d.getFullYear()), (digit) => KANJI_DIGITS[Number(digit)]).join("");
-  return `${year}\u5E74${toKanjiNumber(d.getMonth() + 1)}\u6708${toKanjiNumber(d.getDate())}\u65E5`;
+  return `${year}\u5E74${kanjiNumeralMonthDay(d)}`;
+};
+var kanjiNumeralEraDate = (d) => {
+  const { era, year } = getJapaneseEra(d);
+  const kanjiYear = year.replace(/\d+/g, (digits) => toKanjiNumber(Number(digits)));
+  return `${era}${kanjiYear}\u5E74${kanjiNumeralMonthDay(d)}`;
 };
 var colonTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 var colonTimeSeconds = (d) => `${colonTime(d)}:${pad(d.getSeconds())}`;
 var kanjiUnitTime = (d) => `${d.getHours()}\u6642${pad(d.getMinutes())}\u5206`;
-var amPmTime = (d) => `${d.getHours() < 12 ? "\u5348\u524D" : "\u5348\u5F8C"}${d.getHours() % 12}\u6642${pad(d.getMinutes())}\u5206`;
+var kanjiNumeralTime = (d) => `${toKanjiNumber(d.getHours())}\u6642${toKanjiNumber(d.getMinutes())}\u5206`;
+var amPm = (hour) => hour < 12 ? "\u5348\u524D" : "\u5348\u5F8C";
+var amPmTime = (d) => `${amPm(d.getHours())}${d.getHours() % 12}\u6642${pad(d.getMinutes())}\u5206`;
+var kanjiNumeralAmPmTime = (d) => `${amPm(d.getHours())}${toKanjiNumber(d.getHours() % 12)}\u6642${toKanjiNumber(d.getMinutes())}\u5206`;
+var englishAmPmTime = (d) => {
+  const hour = d.getHours();
+  return `${hour % 12 || 12}:${pad(d.getMinutes())} ${hour < 12 ? "AM" : "PM"}`;
+};
 var TIMESTAMP_FORMATS = {
   now: [
     { id: "hyphen", format: (d) => `${hyphenDate(d)} ${colonTime(d)}` },
@@ -748,7 +773,12 @@ var TIMESTAMP_FORMATS = {
     { id: "kanji-colon", format: (d) => `${kanjiUnitDate(d)} ${colonTime(d)}` },
     { id: "kanji", format: (d) => `${kanjiUnitDate(d)} ${kanjiUnitTime(d)}` },
     { id: "weekday", format: (d) => `${weekdayDate(d)} ${colonTime(d)}` },
-    { id: "era", format: (d) => `${eraDate(d)} ${kanjiUnitTime(d)}` }
+    { id: "era", format: (d) => `${eraDate(d)} ${kanjiUnitTime(d)}` },
+    { id: "kanji-numeral", format: (d) => `${kanjiNumeralDate(d)} ${kanjiNumeralTime(d)}` },
+    { id: "kanji-numeral-am-pm", format: (d) => `${kanjiNumeralDate(d)} ${kanjiNumeralAmPmTime(d)}` },
+    { id: "kanji-numeral-era", format: (d) => `${kanjiNumeralEraDate(d)} ${kanjiNumeralTime(d)}` },
+    { id: "english-weekday", format: (d) => `${englishWeekdayDate(d)} ${colonTime(d)}` },
+    { id: "english-am-pm", format: (d) => `${hyphenDate(d)} ${englishAmPmTime(d)}` }
   ],
   td: [
     { id: "hyphen", format: hyphenDate },
@@ -757,13 +787,19 @@ var TIMESTAMP_FORMATS = {
     { id: "weekday", format: weekdayDate },
     { id: "month-day", format: monthDay },
     { id: "era", format: eraDate },
-    { id: "kanji-numeral", format: kanjiNumeralDate }
+    { id: "kanji-numeral", format: kanjiNumeralDate },
+    { id: "kanji-numeral-month-day", format: kanjiNumeralMonthDay },
+    { id: "kanji-numeral-era", format: kanjiNumeralEraDate },
+    { id: "english-weekday", format: englishWeekdayDate }
   ],
   tm: [
     { id: "colon", format: colonTime },
     { id: "colon-seconds", format: colonTimeSeconds },
     { id: "kanji", format: kanjiUnitTime },
-    { id: "am-pm", format: amPmTime }
+    { id: "am-pm", format: amPmTime },
+    { id: "kanji-numeral", format: kanjiNumeralTime },
+    { id: "kanji-numeral-am-pm", format: kanjiNumeralAmPmTime },
+    { id: "english-am-pm", format: englishAmPmTime }
   ]
 };
 function findTimestampTrigger(textBeforeCursor, textAfterCursor = "") {

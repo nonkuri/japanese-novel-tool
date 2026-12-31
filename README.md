@@ -112,7 +112,13 @@ the arrow keys and press Enter; Esc leaves the text as typed.
 | `@td` | Today's date |
 | `@tm` | The current time |
 
-The formats you picked most recently are listed first, separately for each input.
+Each input offers formats that use Japanese numerals, including times with
+午前 or 午後, month and day without the year, and Japanese era dates.
+You can also add an English weekday to a date (`2026-12-31 (Thu)`) or use a
+12-hour time with AM or PM (`2:05 PM`).
+After you insert a timestamp, that format appears first the next time you use
+that input. Previously used formats follow in order of most recent use, then
+unused formats appear in their default order. Each input has its own history.
 The inputs also work next to Japanese text, but not when half-width letters or
 digits touch them, so email addresses and words like `@nowhere` are left alone.
 
@@ -276,11 +282,11 @@ Live Preview / Source modeでは、Obsidian標準の折り返し字下げによ�
 
 | 入力 | 挿入される内容 | 形式の例 |
 | --- | --- | --- |
-| `@now` | 現在の日時 | `2026-12-31 14:05`、`2026年12月31日（木） 14:05`、`令和8年12月31日 14時05分` |
-| `@td` | 今日の日付 | `2026-12-31`、`2026年12月31日`、`12月31日`、`二〇二六年十二月三十一日` |
-| `@tm` | 現在の時刻 | `14:05`、`14:05:09`、`14時05分`、`午後2時05分` |
+| `@now` | 現在の日時 | `2026-12-31 14:05`、`2026年12月31日（木） 14:05`、`令和8年12月31日 14時05分`、`二〇二六年十二月三十一日 十四時五分`、`二〇二六年十二月三十一日 午後二時五分`、`令和八年十二月三十一日 十四時五分`、`2026-12-31 (Thu) 14:05`、`2026-12-31 2:05 PM` |
+| `@td` | 今日の日付 | `2026-12-31`、`2026年12月31日`、`12月31日`、`二〇二六年十二月三十一日`、`十二月三十一日`、`令和八年十二月三十一日`、`2026-12-31 (Thu)` |
+| `@tm` | 現在の時刻 | `14:05`、`14:05:09`、`14時05分`、`午後2時05分`、`十四時五分`、`午後二時五分`、`2:05 PM` |
 
-- 最近選んだ形式ほど候補の上に並びます。順番は `@now`・`@td`・`@tm` ごとに記憶します。
+- 選んで挿入した形式は、次回の候補の先頭に表示されます。以前に使った形式は最後に選んだ順で続き、未使用の形式はその後に既定順で並びます。履歴は `@now`・`@td`・`@tm` ごとに保存します。
 - 日本語の直後や直前でも使えます。メールアドレスや `@nowhere` のように、前後に半角英数字が続くときは反応しません。
 
 ### フローティング目次
@@ -462,6 +468,12 @@ Obsidianのコマンドパレットから次のコマンドを使えます。
 
 
 ## 変更履歴
+
+### [0.1.14] - 2026-12-31
+
+- `@now` と `@tm` に漢数字の時刻を追加。24時間表記（`十四時五分`）と午前・午後つき（`午後二時五分`）を選べます
+- `@td` に年を省いた漢数字の月日（`十二月三十一日`）、`@td` と `@now` に漢数字の和暦（`令和八年十二月三十一日`）を追加
+- `@now` と `@td` に英語の曜日つき（`2026-12-31 (Thu)`）、`@now` と `@tm` に AM・PM つきの12時間表記（`2:05 PM`）を追加
 
 ### [0.1.13] - 2026-12-31
 
